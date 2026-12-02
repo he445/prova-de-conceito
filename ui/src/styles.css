@@ -1,4 +1,4 @@
-/* Visual limpo, evidência sempre visível (seção 12). Tokens com tema claro e escuro. */
+/* Visual limpo, evidência sempre visível (docs/operacao/interface.md). Tokens com tema claro e escuro. */
 :root {
   --bg: #f6f7f9;
   --surface: #ffffff;
@@ -183,8 +183,14 @@ label.check { display: flex; align-items: center; gap: 0.35rem; margin: 0; white
 .queue-text { min-width: 0; flex: 1; }
 .rule { font-weight: 600; font-size: 0.9rem; }
 .decided-label { color: var(--ok); }
-.detail { position: relative; min-width: 0; min-height: 0; }
+.detail { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.detail > .detail-grid, .detail > .empty { flex: 1; min-height: 0; height: auto; }
 .detail-grid { display: grid; grid-template-columns: 1fr 360px; height: 100%; }
+.folder-bar { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem 0.4rem; align-items: center; }
+.folder-bar label { grid-column: 1 / -1; }
+.folder-bar select { min-width: 0; font-weight: 600; }
+.folder-title { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; padding: 0.45rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+.folder-title strong { font-size: 1.05rem; }
 .viewer-wrap { position: relative; background: #2a2e35; min-height: 0; height: 100%; }
 /* O OpenSeadragon redefine o position do elemento: a altura vem do pai, não de inset. */
 .viewer { width: 100%; height: 100%; }
@@ -296,6 +302,21 @@ button.full { width: 100%; justify-content: center; }
 .zoom-modal { width: min(1200px, 100%); height: min(92vh, 1000px); background: var(--surface); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; }
 .zoom-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .zoom-head .zoom-hint { margin-left: auto; }
+.zoom-head .zoom-approve kbd { margin-right: 0.3rem; }
+.zoom-note { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--warn-bg); }
+.zoom-note input { flex: 1; min-width: 14rem; }
+.zoom-notice { padding: 0.35rem 0.75rem; border-bottom: 1px solid var(--border); color: var(--ok); }
+.zoom-notice.error-inline { color: var(--critical); }
+.save-box { margin-bottom: 1rem; }
+.source-defect-all { margin-bottom: 1rem; }
+.ressalva { color: var(--medium); }
+.missing-alert { border: 2px solid var(--critical); border-radius: var(--radius); padding: 0.75rem 0.9rem; background: color-mix(in srgb, var(--critical) 7%, var(--surface)); display: grid; gap: 0.5rem; }
+.missing-alert h3 { margin: 0; color: var(--critical); }
+.missing-list { max-height: 14rem; overflow-y: auto; margin: 0; }
+.missing-alert .danger { color: #fff; background: var(--critical); border-color: var(--critical); }
+.source-defect-all .grow { flex: 1; min-width: 16rem; }
+.save-box .row { align-items: center; }
+.warning-text { color: var(--medium); }
 .zoom-body { position: relative; flex: 1; min-height: 0; background: #2a2e35; }
 .overlay-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #c9ced6; }
 .before-after.inline-toggle { position: static; transform: none; box-shadow: none; border: 1px solid var(--border); }
@@ -328,3 +349,49 @@ button.full { width: 100%; justify-content: center; }
   .topbar-right .reviewer-name { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
   .progress-overlay { padding-top: 4vh; }
 }
+
+/* Configurações */
+.origin { display: inline-block; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 999px; }
+.sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 0.6rem 0; border-top: 1px solid var(--border); }
+[role="tab"][aria-selected="true"] { font-weight: 700; }
+
+/* Tela de Sequência: digitação rápida, recorte da numeração e arrastar */
+.seq-input { width: 100%; max-width: 120px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0.2rem auto; }
+.seq-input.doubt { border-color: var(--medium); }
+.corner-wrap.crop { display: flex; align-items: center; justify-content: center; }
+.corner-wrap.crop img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.seq-page[draggable="true"] { cursor: grab; }
+.seq-page.drop-before { box-shadow: inset 4px 0 0 var(--accent); }
+.seq-page.drop-after { box-shadow: inset -4px 0 0 var(--accent); }
+
+/* Gestão */
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segmented button { border: none; border-radius: 0; background: var(--surface); }
+.segmented button.active { background: var(--accent); color: #fff; }
+.reviewer-group { border-top: 1px solid var(--border); padding: 0.5rem 0; }
+.reviewer-group summary { cursor: pointer; padding: 0.25rem 0; }
+.release-queue li { padding: 0.25rem 0; border-bottom: 1px solid var(--border); }
+.queue-note { padding: 0.25rem 0.5rem; }
+
+/* Folha inserida depois */
+.add-sheet { display: flex; flex-direction: column; justify-content: center; gap: 0.4rem; min-width: 150px; max-width: 170px; padding: 0.6rem; border: 2px dashed var(--border); border-radius: var(--radius); text-align: center; flex: none; }
+.add-sheet.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.inserted { display: flex; gap: 0.3rem; align-items: center; justify-content: center; padding: 0.2rem; }
+
+/* Tela de atalhos (tecla ?) */
+.modal.shortcuts-help { width: min(40rem, 100%); max-height: 85vh; overflow: auto; }
+.shortcuts-help section + section { margin-top: 0.75rem; }
+.shortcut-list { display: grid; gap: 0.25rem; margin: 0.25rem 0 0; }
+.shortcut-list > div { display: grid; grid-template-columns: 9rem 1fr; gap: 0.5rem; align-items: baseline; }
+.shortcut-list dt { margin: 0; }
+.shortcut-list dd { margin: 0; }
+@media (max-width: 520px) { .shortcut-list > div { grid-template-columns: 1fr; } }
+.shortcuts-help > .row:first-child { justify-content: space-between; }
+
+/* Corrigir pasta / Corrigir tudo / Decidir semelhantes (ADR-0024) */
+.bulk-buttons { display: grid; gap: 0.35rem; }
+.bulk-buttons .row > button { flex: 1; }
+.op-status { display: grid; gap: 0.25rem; }
+.op-status .link { justify-self: start; }
+.similar { display: grid; gap: 0.4rem; margin: 0.5rem 0; padding: 0.6rem; border: 1px solid var(--border); border-radius: 8px; }
+.similar h3 { margin: 0; }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -153,17 +154,83 @@ def baselines_from_json(data: Mapping[str, Any]) -> dict[str, dict[str, Stats]]:
     }
 
 
+def report_marks(
+    pages: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, tuple[Mark, ...]], dict[str, str]]:
+    """Marcas lidas na análise (``numbering.marks``) e a origem de cada uma, por página.
+
+    Com o leitor por imagem, as marcas não estão em arquivo nenhum do lote: a
+    re-resolução usa as que a análise gravou no relatório.
+    """
+    by_page: dict[str, tuple[Mark, ...]] = {}
+    sources: dict[str, str] = {}
+    for page in pages:
+        numbering = page.get("numbering") or {}
+        if "marks" not in numbering:
+            continue
+        by_page[page["id"]] = tuple(
+            Mark(
+                tuple(Reading(r["text"], float(r["confidence"])) for r in m["readings"]),
+                bool(m.get("struck", False)),
+            )
+            for m in numbering["marks"]
+        )
+        sources[page["id"]] = str(numbering.get("source", "image"))  # image ou sidecar
+    return by_page, sources
+
+
+@dataclass(frozen=True, slots=True)
+class ManualOrder:
+    """Ordem das páginas de um documento escolhida pelo revisor."""
+
+    page_ids: tuple[str, ...]
+    reviewer: str
+    decided_at: str
+
+
+def set_manual_numbering(
+    report: Mapping[str, Any],
+    profile: Profile,
+    batch_root: Path,
+    overrides: Mapping[str, str],
+    manual_orders: Mapping[str, ManualOrder] | None = None,
+) -> dict[str, Any]:
+    """Caso de uso da tela de Sequência: numeração digitada e ordem escolhida pelo revisor.
+
+    Valida tudo antes de mudar qualquer coisa e devolve o relatório com estado, ordem e
+    lacunas de cada documento recalculados (:func:`renumber`).
+
+    Raises:
+        ValueError: valor que não é folha, página de outro documento ou ordem que não
+            é uma permutação das páginas do documento.
+    """
+    documents = {d["id"]: d for d in report["documents"]}
+    known = {pid for d in report["documents"] for pid in d["page_ids"]}
+    for page_id in overrides:
+        if page_id not in known:
+            raise ValueError(f"página desconhecida: {page_id}")
+    for doc_id, order in (manual_orders or {}).items():
+        doc = documents.get(doc_id)
+        if doc is None:
+            raise ValueError(f"documento desconhecido: {doc_id}")
+        if sorted(order.page_ids) != sorted(doc["page_ids"]):
+            raise ValueError("a ordem precisa ter cada página do documento uma vez")
+    return renumber(report, profile, batch_root, overrides, manual_orders)
+
+
 def renumber(
     report: Mapping[str, Any],
     profile: Profile,
     batch_root: Path,
     overrides: Mapping[str, str],
+    manual_orders: Mapping[str, ManualOrder] | None = None,
 ) -> dict[str, Any]:
     """Ressolve a sequência dos documentos com a numeração digitada pelo revisor.
 
-    A numeração digitada vira uma marca única de confiança 1. As sinalizações de
-    sequência são regeneradas; decisões já tomadas são preservadas quando a
-    sinalização regenerada tem o mesmo identificador.
+    A numeração digitada vira uma marca única de confiança 1. Com ordem escolhida pelo
+    revisor, a sequência é resolvida nessa ordem e ela vai para o lote corrigido
+    (``manual_order``). As sinalizações de sequência são regeneradas; decisões já
+    tomadas são preservadas quando a sinalização regenerada tem o mesmo identificador.
 
     Raises:
         ValueError: se algum valor digitado não for uma folha válida.
@@ -171,11 +238,16 @@ def renumber(
     for value in overrides.values():
         if parse_folio(value) is None:
             raise ValueError(f"numeração inválida: {value!r}")
+    manual_orders = manual_orders or {}
     new = json.loads(json.dumps(report))
     pages = {p["id"]: p for p in new["pages"]}
     keys = {f"{p['source_file']}#{p['page_in_file']}": p["id"] for p in new["pages"]}
-    marks = SidecarNumberingReader().read(batch_root, list(keys))
-    by_page: dict[str, Sequence[Mark]] = {keys[k]: v for k, v in marks.items()}
+    read, sources = report_marks(new["pages"])
+    if not read:
+        marks = SidecarNumberingReader().read(batch_root, list(keys))
+        read = {keys[k]: tuple(v) for k, v in marks.items()}
+        sources = dict.fromkeys(read, "sidecar")
+    by_page: dict[str, tuple[Mark, ...]] = dict(read)
     for page_id, value in overrides.items():
         by_page[page_id] = (Mark((Reading(value, 1.0),)),)
     duplicates = {
@@ -189,13 +261,30 @@ def renumber(
     regenerated: list[dict[str, Any]] = []
     counter: dict[tuple[str, str], int] = {}
     for doc in new["documents"]:
-        cands = [PageCandidates(pid, tuple(by_page.get(pid, ()))) for pid in doc["page_ids"]]
+        manual = manual_orders.get(doc["id"])
+        if manual:
+            doc["manual_order"] = {
+                "page_ids": list(manual.page_ids),
+                "reviewer": manual.reviewer,
+                "decided_at": manual.decided_at,
+            }
+        else:
+            doc.pop("manual_order", None)
+        sequence_ids = list(manual.page_ids) if manual else list(doc["page_ids"])
+        cands = [PageCandidates(pid, tuple(by_page.get(pid, ()))) for pid in sequence_ids]
+        origin = "image" if any(sources.get(pid) == "image" for pid in sequence_ids) else "sidecar"
         result, flags = sequence.analyze_document(
-            doc["id"], cands, profile.sequence, declared.get(doc["name"]), duplicates
+            doc["id"], cands, profile.sequence_for(origin), declared.get(doc["name"]), duplicates
         )
         doc["proposed_order"] = list(result.order) if result.reordered else []
         for numbering in result.pages:
-            pages[numbering.page_id]["numbering"] = numbering_json(numbering)
+            pid = numbering.page_id
+            pages[pid]["numbering"] = numbering_json(
+                numbering,
+                read.get(pid, ()),
+                sources.get(pid),
+                str(overrides[pid]) if pid in overrides else None,
+            )
         for item in flags:
             if not profile.enabled(item.rule):
                 continue

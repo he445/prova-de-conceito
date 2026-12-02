@@ -1,4 +1,4 @@
-"""Plano e manifesto do lote corrigido (``spec/corrections.md``).
+"""Plano e manifesto do lote corrigido (``docs/especificacoes/corrections.md``).
 
 Funções puras sobre o relatório: a mesma lógica alimenta a faixa "Depois" da
 interface (``GET /batches/{id}/corrected-plan``) e o ``manifest.json`` do zip.
@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from qa_engine.application.bulk import RESCAN_RULES
+from qa_engine.application.complements import is_complement
 from qa_engine.application.corrections import CANONICAL_ORDER, describe_correction
 from qa_engine.application.review import finding_from_json
 from qa_engine.domain.model import CorrectionAction, CorrectionClass, DecisionAction
@@ -39,12 +40,15 @@ def document_folder(document: Mapping[str, Any], pages: Mapping[str, Mapping[str
     Documento que veio de um arquivo multipágina (PDF, TIFF) → pasta com o nome
     do arquivo, sem extensão.
     """
-    first = pages[document["page_ids"][0]] if document["page_ids"] else None
+    originals = [
+        pid for pid in document["page_ids"] if not is_complement(pages[pid]["source_file"])
+    ]
+    first = pages[originals[0]] if originals else None
     if first is None:
         return str(document["name"])
     source = str(first["source_file"])
     multipage = source.lower().endswith(".pdf") or any(
-        pages[pid]["page_in_file"] > 0 for pid in document["page_ids"]
+        pages[pid]["page_in_file"] > 0 for pid in originals
     )
     if multipage:
         return source.rsplit(".", 1)[0]
@@ -79,8 +83,9 @@ def build_plan(
 ) -> dict[str, Any]:
     """Como o lote corrigido fica com as decisões atuais.
 
-    Regras: a ordem final é ``proposed_order`` quando a reordenação foi aceita
-    (``correct``), senão a original; páginas com remoção aceita ficam fora;
+    Regras: a ordem final é ``manual_order`` (escolhida pelo revisor) quando houver;
+    senão ``proposed_order`` quando a reordenação foi aceita (``correct``), senão a
+    original; páginas com remoção aceita ficam fora;
     páginas ilegíveis não são exportadas; os arquivos são renumerados em
     sequência por documento.
 
@@ -107,7 +112,11 @@ def build_plan(
         reordered = bool(
             reorder and _decided(reorder, DecisionAction.CORRECT) and doc["proposed_order"]
         )
-        order = list(doc["proposed_order"]) if reordered else list(doc["page_ids"])
+        manual = doc.get("manual_order")
+        if manual:
+            order = list(manual["page_ids"])
+        else:
+            order = list(doc["proposed_order"]) if reordered else list(doc["page_ids"])
         old_position = {pid: i + 1 for i, pid in enumerate(doc["page_ids"])}
         folder = document_folder(doc, pages)
 
@@ -176,6 +185,24 @@ def build_plan(
             if removal is not None:
                 items[pid]["changes"].append(_change(removal, f"removida: {reason}"))
 
+        # Duplicata em que saiu a primeira ocorrência (a mais pobre): a via que fica ocupa a
+        # posição dela, para não sair da ordem do documento.
+        keep_at: dict[str, tuple[str, Mapping[str, Any]]] = {}
+        for pid in doc["page_ids"]:
+            for f in by_target.get(pid, []):
+                params = f["correction"].get("params") or {}
+                original = params.get("duplicate_of")
+                if (
+                    f["rule"] == "duplicate_page"
+                    and params.get("keep_position")
+                    and items[pid]["status"] == "removed"
+                    and original in items
+                    and original in order
+                ):
+                    keep_at[original] = (pid, f)
+        for original, (slot, _) in keep_at.items():
+            order.remove(original)
+            order.insert(order.index(slot), original)
         kept = [pid for pid in order if items[pid]["status"] == "exported"]
         original_rank = {
             pid: i
@@ -186,7 +213,35 @@ def build_plan(
             item["new_position"] = new_index + 1
             name = f"{new_index + 1:04d}.tif"
             item["target_file"] = f"{folder}/{name}" if folder else name
-            if reordered and reorder is not None and original_rank[pid] != new_index:
+            if manual and original_rank[pid] != new_index:
+                item["moved"] = True
+                item["changes"].append(
+                    {
+                        "finding_id": None,
+                        "rule": "out_of_order",
+                        "action": CorrectionAction.REORDER.value,
+                        "text": f"movida da posição {item['old_position']} para a "
+                        f"{new_index + 1} pelo revisor",
+                        "params": {},
+                        "decided_by": manual["reviewer"],
+                        "decided_at": manual["decided_at"],
+                    }
+                )
+            elif pid in keep_at and original_rank[pid] != new_index:
+                item["moved"] = True
+                removal_finding = keep_at[pid][1]
+                item["changes"].append(
+                    {
+                        **_change(
+                            removal_finding,
+                            f"movida da posição {item['old_position']} para a "
+                            f"{new_index + 1}, no lugar da outra via da duplicata",
+                        ),
+                        "action": CorrectionAction.REORDER.value,
+                        "params": {},
+                    }
+                )
+            elif reordered and reorder is not None and original_rank[pid] != new_index:
                 item["moved"] = True
                 item["changes"].append(
                     _change(
@@ -226,7 +281,7 @@ def build_plan(
                 "document_id": doc["id"],
                 "name": doc["name"],
                 "folder": folder,
-                "reordered": reordered,
+                "reordered": reordered or bool(manual),
                 "pages": [items[pid] for pid in doc["page_ids"]],
                 "missing": missing,
             }

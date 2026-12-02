@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: QA Automático de Digitalização — API do motor
-  version: 0.4.0
+  version: 0.20.0
   summary: Contrato entre a interface web, a linha de comando e o motor de análise.
   description: |
     Fonte da verdade do sistema (ADR-0002). Modelos de cada linguagem são gerados a partir
@@ -10,8 +10,9 @@ info:
     Unidades: pixels com origem no canto superior esquerdo, ângulos em graus (positivo =
     horário), resolução em dpi, datas ISO 8601 UTC.
 
-    Na PoC o motor só recebe lotes sintéticos ou públicos e apaga cada lote 24 horas após
-    o envio.
+    Web app (ADR-0032). No modo `cloud` (demonstração) o motor só recebe lotes sintéticos
+    ou públicos e apaga cada lote 24 horas após o envio; no modo `server` (uso de verdade,
+    num servidor da empresa ou no Google Cloud) a retenção é a configurada.
   license:
     name: Proprietária
     identifier: LicenseRef-Proprietary
@@ -32,7 +33,11 @@ tags:
   - name: profiles
     description: Perfis de cliente
   - name: system
-    description: Saúde do serviço
+    description: Saúde do serviço e configuração
+  - name: reports
+    description: Relatório por caixa (pendências de cada processo) e o que a Gestão lê
+  - name: admin
+    description: Diagnóstico, só com token de administrador (cabeçalho X-Admin-Token)
 paths:
   /health:
     get:
@@ -42,14 +47,159 @@ paths:
       security: []
       description: |
         Público. A interface consulta esta rota ao abrir: espera o motor acordar (no plano
-        gratuito do Render leva até 1 minuto) e descobre se precisa pedir token
-        (`auth_required`) ou só o nome do revisor.
+        gratuito do Render leva até 1 minuto), descobre se precisa pedir token
+        (`auth_required`) e, por `mode` e `capabilities`, o que mostrar. O mesmo build da
+        interface serve a demonstração (`cloud`) e o uso de verdade (`server`).
       responses:
         "200":
           description: Serviço no ar
           content:
             application/json:
               schema: { $ref: "schemas/health.schema.json" }
+  /settings:
+    get:
+      tags: [system]
+      operationId: getSettings
+      summary: Configuração do servidor, com a origem de cada valor
+      description: |
+        Só no modo `server` (`settings` em `capabilities`). Mostra o valor efetivo de cada
+        chave e de onde veio (padrão, arquivo `QA_CONFIG_FILE` ou variável `QA_*`). Segredos
+        (`api_token`, `admin_token_hash`) nunca são devolvidos.
+      responses:
+        "200":
+          description: Configuração efetiva
+          content:
+            application/json:
+              schema: { $ref: "schemas/settings-view.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [system]
+      operationId: putSettings
+      summary: Mudar a configuração do usuário
+      description: |
+        Valida cada chave contra `settings.schema.json` e só então grava no arquivo do
+        usuário. Chave travada pelo arquivo da máquina ou valor inválido: 422 com a lista
+        `problems` (chave, origem e valor esperado), e nada é gravado. No servidor não há
+        arquivo do usuário: a configuração muda na implantação e esta rota responde 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "schemas/settings-update.schema.json" }
+      responses:
+        "200":
+          description: Configuração depois da mudança
+          content:
+            application/json:
+              schema: { $ref: "schemas/settings-view.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /diagnostics/client-errors:
+    post:
+      tags: [system]
+      operationId: reportClientError
+      summary: Registrar um erro da interface
+      description: Erros de tela e de JavaScript vão para o diagnóstico, sem imagem nem texto de documento.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "schemas/client-error.schema.json" }
+      responses:
+        "204": { description: Registrado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /admin/diagnostics:
+    get:
+      tags: [admin]
+      operationId: listDiagnostics
+      summary: Cartões, erros por dia e erros agrupados por assinatura
+      description: |
+        Junta os registros deste computador e, com `diagnostics_dir`, os de todas as máquinas.
+        Sem token de administrador configurado: 404. Token errado: 401; cinco erros seguidos
+        bloqueiam por um minuto (429).
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema: { type: string }
+        - { name: version, in: query, schema: { type: string } }
+        - { name: machine, in: query, schema: { type: string } }
+        - { name: severity, in: query, schema: { enum: [critical, error, warning] } }
+        - { name: origin, in: query, schema: { enum: [engine, worker, startup, client] } }
+        - { name: status, in: query, schema: { enum: [open, resolved] } }
+      responses:
+        "200":
+          description: Diagnóstico
+          content:
+            application/json:
+              schema: { $ref: "schemas/diagnostics.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /admin/diagnostics/export:
+    get:
+      tags: [admin]
+      operationId: exportDiagnostics
+      summary: Pacote para anexar num chamado (zip com registros, versão e configuração sem segredos)
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Pacote
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /admin/diagnostics/{signature}:
+    get:
+      tags: [admin]
+      operationId: getDiagnostic
+      summary: Pilha de chamadas e linha do tempo de um grupo de erros
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema: { type: string }
+        - { name: signature, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Grupo e ocorrências
+          content:
+            application/json:
+              schema: { $ref: "schemas/diagnostic-detail.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /admin/diagnostics/{signature}/resolve:
+    post:
+      tags: [admin]
+      operationId: resolveDiagnostic
+      summary: Marcar um grupo de erros como resolvido
+      description: Volta a ficar aberto se o erro ocorrer de novo depois da resolução.
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema: { type: string }
+        - { name: signature, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Grupo resolvido
+          content:
+            application/json:
+              schema: { $ref: "schemas/diagnostic-detail.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /batches:
     get:
       tags: [batches]
@@ -141,6 +291,45 @@ paths:
               schema: { $ref: "schemas/batch-status.schema.json" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/Problem" }
+  /local-batches:
+    post:
+      tags: [batches]
+      operationId: openLocalBatch
+      summary: Abrir um lote numa pasta do servidor (modo server com allowed_roots)
+      description: |
+        Lê o lote no lugar, só para leitura: nada é copiado nem alterado na pasta original.
+        Recusado (403) fora de `allowed_roots`; 404 se a pasta não existe; 422 se não é uma
+        pasta ou não tem imagens. Antes de analisar, espera `batch_settle_seconds` sem
+        nenhum arquivo mudar e tira um retrato (tamanho, data e SHA-256 de cada arquivo).
+        Se a pasta mudar durante a revisão, salvar o lote corrigido é recusado (409).
+        Só existe no modo `server` com `allowed_roots` (`local_batches` em `/health`): a
+        pasta é um compartilhamento da rede interna montado no servidor ou um bucket do
+        Cloud Storage montado no Cloud Run.
+
+        Trava por caixa: abrir o lote trava cada caixa dele em nome de `reviewer` (na pasta
+        compartilhada de relatórios, ou só neste servidor sem ela). Caixa em conferência por
+        outra pessoa responde 409 com quem, onde e desde quando. Trava sem renovação há mais
+        de dez minutos é abandonada: com `take_over`, é assumida e o fato fica registrado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "schemas/local-batch-request.schema.json" }
+      responses:
+        "202":
+          description: Lote na fila
+          content:
+            application/json:
+              schema: { $ref: "schemas/batch-status.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409":
+          description: Caixa em conferência noutra máquina ou por outra pessoa
+          content:
+            application/problem+json:
+              schema: { $ref: "schemas/box-locked.schema.json" }
+        "422": { $ref: "#/components/responses/Problem" }
   /batches/{batch_id}:
     parameters: [{ $ref: "#/components/parameters/BatchId" }]
     get:
@@ -161,7 +350,11 @@ paths:
       tags: [batches]
       operationId: streamBatchEvents
       summary: Progresso em tempo real (Server-Sent Events)
-      description: Cada evento `progress` traz um BatchStatus em JSON; o fluxo termina com `done`.
+      description: |
+        Cada evento `progress` traz um BatchStatus em JSON; o fluxo termina com `done`.
+        Liberação por processo: `document_ready` sai uma vez para cada processo que fica
+        pronto para conferir, com `id`, `name`, `ready` (quantos prontos) e `pending`
+        (quantos faltam).
       responses:
         "200":
           description: Fluxo de eventos
@@ -286,12 +479,17 @@ paths:
     post:
       tags: [corrections]
       operationId: startBulkCorrection
-      summary: Corrigir tudo (documento ou lote inteiro)
+      summary: Corrigir pasta, Corrigir tudo ou Decidir semelhantes
       description: |
-        Decide `correct` em todas as sinalizações PENDENTES com correção automática do escopo:
-        correções de imagem (aplicadas numa cópia), remoção de página em branco e reordenação
-        pela numeração. Página faltando, defeitos que exigem redigitalização e o que pede
-        decisão humana ficam pendentes e voltam em `result.skipped`. Roda em segundo plano;
+        Sem `action`: decide `correct` em todas as sinalizações PENDENTES com correção
+        automática do escopo (a pasta, `document`, ou a caixa, `batch`), opcionalmente só de
+        `rule`: correções de imagem (aplicadas numa cópia), remoção de página em branco e
+        reordenação pela numeração. Página faltando, defeitos que exigem redigitalização e o
+        que pede decisão humana ficam pendentes e voltam em `result.skipped`.
+        Com `rule` e `action` (Decidir semelhantes): a mesma decisão em todas as pendentes
+        da regra no escopo; `missing_page` responde 422.
+        Com a caixa em análise, vale para os processos já prontos: pasta ainda em análise
+        responde 409 e a caixa inteira volta com `partial` (ADR-0024). Roda em segundo plano;
         acompanhe o progresso real em `GET /bulk-corrections/{operation_id}`.
       requestBody:
         required: true
@@ -386,14 +584,18 @@ paths:
     post:
       tags: [corrections]
       operationId: saveCorrectedBatch
-      summary: Salvar correções e gerar o lote corrigido (.zip)
+      summary: Salvar correções e gerar o lote corrigido (.zip ou pasta)
       description: |
-        Confirma as operações de correção ainda não salvas e gera
-        `exports/lote-corrigido.zip`: mesma estrutura de pastas, ordem final, páginas
+        Confirma as operações de correção ainda não salvas e gera o lote corrigido:
+        `exports/lote-corrigido.zip` ou, com `destination: folder`, a pasta
+        `output_dir/<lote>-corrigido-<data-hora>`, gravada num temporário e renomeada só
+        quando termina (nunca fica uma pasta pela metade com o nome final). Mesma estrutura de pastas, ordem final, páginas
         removidas fora, versão corrigida mais recente, arquivos renumerados (0001.tif...),
         TIFF com compressão sem perda (Deflate) e DPI do original, mais `manifest.json`
-        (schemas/corrected-manifest.schema.json) e `manifest.csv`. O original nunca é
-        alterado. Recusado (409) enquanto houver página faltando sem decisão.
+        (schemas/corrected-manifest.schema.json), `manifest.csv`, `report.json`,
+        `findings.csv` e `decisions.csv` (registro de decisões). O original nunca é
+        alterado. Recusado (409) enquanto houver página faltando sem decisão ou se a pasta
+        original de um lote local mudou desde a análise.
       requestBody:
         required: true
         content:
@@ -434,6 +636,193 @@ paths:
               schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/Problem" }
+  /pages/{page_id}/numbering-crop:
+    parameters: [{ $ref: "#/components/parameters/PageId" }]
+    get:
+      tags: [pages]
+      operationId: getNumberingCrop
+      summary: Recorte da região onde a numeração foi lida
+      description: |
+        Região do canto (vista de pé, 150 dpi) onde o leitor por imagem achou a numeração
+        de folha, para o revisor conferir na tela de Sequência. 404 quando a numeração veio
+        de `numbering.json` ou a página não foi lida.
+      responses:
+        "200":
+          description: PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /batches/{batch_id}/box-locks:
+    parameters: [{ $ref: "#/components/parameters/BatchId" }]
+    get:
+      tags: [batches]
+      operationId: getBoxLocks
+      summary: Travas das caixas do lote (quem conferia, se foi assumida, onde vale)
+      description: |
+        Caixas que este lote travou: travada (`held`), assumida por outra pessoa (`lost`,
+        com quem assumiu) ou solta quando a caixa foi concluída (`released`). `scope` diz
+        se a trava vale para todas as instâncias do motor (pasta compartilhada) ou só neste
+        servidor. Sem `box_locks` em `/health`, ou em lote que não foi aberto por pasta,
+        `enabled` é falso.
+      responses:
+        "200":
+          description: Travas
+          content:
+            application/json:
+              schema: { $ref: "schemas/box-locks.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /batches/{batch_id}/box-reports:
+    parameters: [{ $ref: "#/components/parameters/BatchId" }]
+    get:
+      tags: [reports]
+      operationId: listBoxReports
+      summary: Relatórios por caixa do lote (todas as versões)
+      responses:
+        "200":
+          description: Versões, da mais antiga para a mais nova, por caixa
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, report]
+                  properties:
+                    id: { type: string }
+                    report: { $ref: "schemas/box-report.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [reports]
+      operationId: generateBoxReports
+      summary: Gerar o relatório das caixas concluídas
+      description: |
+        Para cada caixa com todas as decisões tomadas, grava o relatório (JSON e PDF) na
+        pasta de saída e, com `reports_dir`, na pasta compartilhada. Só sai uma versão nova
+        quando as pendências mudaram desde a última. Salvar o lote corrigido faz o mesmo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewer]
+              additionalProperties: false
+              properties:
+                reviewer: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Versões geradas agora (vazio se nada mudou ou nenhuma caixa está concluída)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, report]
+                  properties:
+                    id: { type: string }
+                    report: { $ref: "schemas/box-report.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /management:
+    get:
+      tags: [reports]
+      operationId: getManagement
+      summary: Gestão (relatórios por caixa de todas as máquinas)
+      description: |
+        Lê os relatórios por caixa de `reports_dir` (todas as máquinas) ou, sem ela, os
+        deste computador. Uma caixa entra no período em que foi concluída; o estado é o da
+        versão mais nova até o fim do período. Arquivos ilegíveis ou fora do contrato são
+        pulados e contados em `source.skipped`.
+      parameters:
+        - name: since
+          in: query
+          description: Início do período (inclusive), ISO 8601
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Fim do período (exclusive), ISO 8601
+          schema: { type: string }
+      responses:
+        "200":
+          description: Visão da Gestão
+          content:
+            application/json:
+              schema: { $ref: "schemas/management.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /management/report.pdf:
+    get:
+      tags: [reports]
+      operationId: getManagementReportPdf
+      summary: PDF de um relatório por caixa da Gestão
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: O `ref` do item na resposta de /management
+          schema: { type: string }
+      responses:
+        "200":
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /box-reports/{report_id}.pdf:
+    parameters:
+      - name: report_id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [reports]
+      operationId: getBoxReportPdf
+      summary: PDF de uma versão do relatório por caixa
+      responses:
+        "200":
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /pages/{page_id}/rotation:
+    parameters: [{ $ref: "#/components/parameters/PageId" }]
+    put:
+      tags: [review]
+      operationId: setPageRotation
+      summary: Girar a página na cópia (rotação escolhida pelo revisor)
+      description: |
+        Giro horário total. Vira uma decisão auditada numa sinalização `orientation`: a do
+        modelo, se houver (a rotação proposta passa a ser a escolhida), ou uma nova. A cópia
+        corrigida é regravada e vai para o lote corrigido. `angle_deg: 0` aprova a
+        sinalização existente (não girar).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "schemas/rotation-request.schema.json" }
+      responses:
+        "200":
+          description: Sinalização decidida e painel do lote
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [finding, summary]
+                properties:
+                  finding: { $ref: "schemas/finding.schema.json" }
+                  summary: { $ref: "schemas/batch-summary.schema.json" }
+                  applied: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /pages/{page_id}/numbering:
     parameters: [{ $ref: "#/components/parameters/PageId" }]
     put:
@@ -462,6 +851,105 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+  /batches/{batch_id}/documents/{document_id}/numbering:
+    parameters:
+      - $ref: "#/components/parameters/BatchId"
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [review]
+      operationId: putDocumentNumbering
+      summary: Numeração digitada e ordem das páginas de um documento (tela de Sequência)
+      description: |
+        Grava a numeração digitada de uma ou mais páginas (null desfaz) e, se vier, a ordem
+        escolhida pelo revisor (null desfaz). A sequência do documento é resolvida de novo,
+        na ordem manual quando houver: estado, ordem proposta, lacunas e sinalizações de
+        sequência recalculados. A ordem manual vale sobre a proposta no lote corrigido.
+        Tudo é validado antes de gravar: valor que não é folha, página de outro documento
+        ou ordem que não seja uma permutação das páginas dão 422 sem mudar nada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "schemas/document-numbering-update.schema.json" }
+      responses:
+        "200":
+          description: Documento depois da mudança
+          content:
+            application/json:
+              schema: { $ref: "schemas/document-numbering.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /batches/{batch_id}/documents/{document_id}/pages:
+    parameters:
+      - $ref: "#/components/parameters/BatchId"
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [review]
+      operationId: insertDocumentPage
+      summary: Inserir uma folha que apareceu depois (arrastar para a Sequência)
+      description: |
+        Guarda a folha na área de complementos do lote (nunca na pasta original), analisa
+        com as regras do lote (linha de base gravada) e lê o número. Entra na posição
+        enviada ou, sem ela, na sugerida pelo número lido. A sequência é resolvida de novo
+        (a lacuna fecha) e o relatório da caixa sai em versão nova se a caixa estava
+        concluída. Uma folha por arquivo. Só depois da análise da caixa. A caixa reaberta
+        volta a ser travada; em conferência noutra máquina, 409 (`box-locked.schema.json`).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, reviewer]
+              properties:
+                file: { type: string, format: binary }
+                reviewer: { type: string, minLength: 1 }
+                position: { type: integer, minimum: 1, description: "Posição no processo (1 = antes da primeira); sem ela, a sugerida pelo número" }
+      responses:
+        "201":
+          description: Processo com a folha nova
+          content:
+            application/json:
+              schema: { $ref: "schemas/page-insert-result.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /batches/{batch_id}/documents/{document_id}/pages/{page_id}:
+    parameters:
+      - $ref: "#/components/parameters/BatchId"
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: "#/components/parameters/PageId"
+    delete:
+      tags: [review]
+      operationId: removeDocumentPage
+      summary: Desfazer a inserção de uma folha
+      description: Só folhas inseridas depois. A auditoria (quem inseriu e quem removeu) fica.
+      parameters:
+        - name: reviewer
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Processo sem a folha
+          content:
+            application/json:
+              schema: { $ref: "schemas/document-numbering.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /documents/{document_id}/metadata:
     parameters:
       - name: document_id
@@ -566,6 +1054,26 @@ paths:
                 type: array
                 items: { $ref: "schemas/profile.schema.json" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /profiles/{profile_id}/rules:
+    get:
+      tags: [profiles]
+      operationId: getProfileRules
+      summary: Regras do perfil para uma estação, com a origem de cada valor
+      parameters:
+        - { name: profile_id, in: path, required: true, schema: { type: string } }
+        - name: station_id
+          in: query
+          required: false
+          description: Estação; ausente = o perfil inteiro.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Regras efetivas
+          content:
+            application/json:
+              schema: { $ref: "schemas/profile-rules.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
   /profiles/{profile_id}:
     parameters:
       - name: profile_id
@@ -588,6 +1096,15 @@ paths:
       tags: [profiles]
       operationId: putProfile
       summary: Criar ou atualizar um perfil (validado contra o esquema)
+      description: |
+        Perfis, ajustes das digitalizadoras, limites de orientação e numeração: fora da
+        demonstração, exigem o token de administrador (`X-Admin-Token`); sem token
+        configurado no computador, 403. Cada mudança entra no histórico de configuração.
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: false
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -600,7 +1117,30 @@ paths:
             application/json:
               schema: { $ref: "schemas/profile.schema.json" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /config-history:
+    get:
+      tags: [system]
+      operationId: getConfigHistory
+      summary: Histórico de configuração (mais nova primeiro)
+      description: |
+        Quem mudou, quando, o valor anterior e o novo, para a configuração deste
+        computador e para os perfis. Também vai no resumo de configuração de cada lote.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: Mudanças
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "schemas/config-change.schema.json" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 components:
   securitySchemes:
     bearer:
@@ -631,6 +1171,17 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
+        problems:
+          type: array
+          description: Valores recusados, um por chave (configuração inválida).
+          items:
+            type: object
+            required: [key, source, expected]
+            properties:
+              key: { type: string }
+              source: { type: string }
+              expected: { type: string }
+              value: {}
   responses:
     Problem:
       description: Erro

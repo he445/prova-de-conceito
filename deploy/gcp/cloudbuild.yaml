@@ -1,0 +1,26 @@
+# Cloud Build: monta a imagem do web app e publica no Artifact Registry (ADR-0033).
+#   gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
+#     --substitutions=_REGION=southamerica-east1,_REPOSITORY=qa .
+# A implantação (Cloud Run ou VM) é um passo separado: docs/guias/google-cloud.md.
+substitutions:
+  _REGION: southamerica-east1
+  _REPOSITORY: qa
+  _IMAGE: qa-digitalizacao
+  _WITH_MODELS: "true"
+options:
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - id: imagem
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=deploy/Dockerfile
+      - --build-arg=WITH_MODELS=${_WITH_MODELS}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$BUILD_ID
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:$BUILD_ID
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_IMAGE}:latest
+timeout: 1800s

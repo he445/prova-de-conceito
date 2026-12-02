@@ -86,7 +86,7 @@ def report(client: TestClient, batch_id: str) -> dict[str, Any]:
     return data
 
 
-def run_bulk(client: TestClient, batch_id: str, **scope: str) -> dict[str, Any]:
+def run_bulk(client: TestClient, batch_id: str, **scope: Any) -> dict[str, Any]:
     body = {"scope": "batch", "reviewer": REVIEWER, **scope}
     r = client.post(f"/batches/{batch_id}/bulk-corrections", json=body, headers=AUTH)
     assert r.status_code == 202, r.text
@@ -269,6 +269,121 @@ def test_undo_bulk_keeps_decisions_changed_afterwards(
     assert kept["decision"]["reviewer"] == "outro"
 
 
+# Corrigir só uma regra e Decidir semelhantes (ADR-0024) ------------------------------
+
+
+def test_bulk_filtered_by_rule_corrects_only_that_rule(
+    client: TestClient, correction_batch: Path
+) -> None:
+    batch_id = upload(client, correction_batch)
+    op = run_bulk(client, batch_id, rule="skew")
+    assert op["rule"] == "skew" and "action" not in op
+    assert op["result"]["applied_by_rule"] == {"skew": 1}
+    assert {s["rule"] for s in op["result"]["skipped"]} <= {"skew"}
+    decided = [f["rule"] for f in report(client, batch_id)["findings"] if f.get("decision")]
+    assert decided == ["skew"]
+
+
+def test_decide_similar_applies_one_decision_to_every_pending_finding_of_the_rule(
+    client: TestClient, correction_batch: Path
+) -> None:
+    batch_id = upload(client, correction_batch)
+    before = report(client, batch_id)
+    low = {f["id"] for f in by_rule(before)["low_resolution"]}
+    assert low
+    op = run_bulk(client, batch_id, rule="low_resolution", action="approve")
+    assert op["action"] == "approve"
+    assert op["result"]["applied_by_rule"] == {"low_resolution": len(low)}
+    assert op["result"]["skipped_total"] == 0
+    after = report(client, batch_id)
+    for f in after["findings"]:
+        if f["id"] in low:
+            assert f["decision"]["action"] == "approve"
+            assert f["decision"]["operation_id"] == op["id"]
+        else:
+            assert not f.get("decision"), f["rule"]
+    assert op["summary"] == after["batch"]["summary"]
+
+    r = client.delete(f"/bulk-corrections/{op['id']}", params={"reviewer": REVIEWER}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert r.json()["undo"]["undone_total"] == len(low)
+    assert report(client, batch_id) == before
+
+
+def test_decide_similar_in_one_folder_leaves_the_others(
+    client: TestClient, correction_batch: Path
+) -> None:
+    batch_id = upload(client, correction_batch)
+    rep = report(client, batch_id)
+    doc3 = doc_id(rep, "CX2/DOC3")
+    pages_doc3 = set(next(d for d in rep["documents"] if d["id"] == doc3)["page_ids"])
+    run_bulk(
+        client, batch_id, scope="document", document_id=doc3, rule="blank_page", action="reject"
+    )
+    for f in report(client, batch_id)["findings"]:
+        inside = f["target"]["id"] in pages_doc3 and f["rule"] == "blank_page"
+        assert bool(f.get("decision")) == inside, f["rule"]
+
+
+def test_decide_similar_refuses_missing_page_and_correct(
+    client: TestClient, correction_batch: Path
+) -> None:
+    batch_id = upload(client, correction_batch)
+    url = f"/batches/{batch_id}/bulk-corrections"
+    missing = {"scope": "batch", "reviewer": REVIEWER, "rule": "missing_page", "action": "approve"}
+    r = client.post(url, json=missing, headers=AUTH)
+    assert r.status_code == 422 and "decida cada uma" in r.text
+    correct = {"scope": "batch", "reviewer": REVIEWER, "rule": "skew", "action": "correct"}
+    assert client.post(url, json=correct, headers=AUTH).status_code == 422
+    # Ressalva e página faltando só valem com uma decisão (o contrato recusa sem action).
+    for extra in ({"note": "papel manchado"}, {"include_missing": True}):
+        body = {"scope": "batch", "reviewer": REVIEWER, **extra}
+        assert client.post(url, json=body, headers=AUTH).status_code == 422
+    assert client.get(url, headers=AUTH).json() == []  # nenhuma operação criada
+
+
+def test_approve_all_as_source_defect_with_note_leaves_missing_page_and_undoes(
+    client: TestClient, correction_batch: Path
+) -> None:
+    """Aprovar tudo (ADR-0031): todas as regras numa operação, com ressalva, sem página faltando."""
+    batch_id = upload(client, correction_batch)
+    before = report(client, batch_id)
+    pending = [f for f in before["findings"] if not f.get("decision")]
+    others = {f["id"] for f in pending if f["rule"] != "missing_page"}
+    missing = {f["id"] for f in pending if f["rule"] == "missing_page"}
+    assert others and missing
+    op = run_bulk(client, batch_id, action="source_defect", note="papel original manchado")
+    assert op["action"] == "source_defect" and "rule" not in op
+    assert op["note"] == "papel original manchado" and "include_missing" not in op
+    assert op["result"]["applied_total"] == len(others)
+    after = {f["id"]: f for f in report(client, batch_id)["findings"]}
+    for fid in others:
+        decision = after[fid]["decision"]
+        assert decision["action"] == "source_defect"
+        assert decision["note"] == "papel original manchado"
+        assert decision["operation_id"] == op["id"]  # em lote: fora da coleta do beta
+    for fid in missing:
+        assert not after[fid].get("decision")
+
+    r = client.delete(f"/bulk-corrections/{op['id']}", params={"reviewer": REVIEWER}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert r.json()["undo"]["undone_total"] == len(others)
+    assert report(client, batch_id) == before
+
+
+def test_approve_all_includes_missing_page_only_when_confirmed(
+    client: TestClient, correction_batch: Path
+) -> None:
+    batch_id = upload(client, correction_batch)
+    missing = {f["id"] for f in by_rule(report(client, batch_id))["missing_page"]}
+    op = run_bulk(client, batch_id, action="source_defect", include_missing=True)
+    assert op["include_missing"] is True
+    assert op["result"]["applied_by_rule"]["missing_page"] == len(missing)
+    findings = report(client, batch_id)["findings"]
+    assert all(f.get("decision") for f in findings)
+    assert all(f["decision"]["action"] == "source_defect" for f in findings if f["id"] in missing)
+
+
 # Página faltando e lote corrigido -------------------------------------------------------
 
 
@@ -342,6 +457,14 @@ def test_corrected_zip(client: TestClient, correction_batch: Path, tmp_path: Pat
             "CX2/DOC3/0002.tif",
             "manifest.json",
             "manifest.csv",
+            "report.json",
+            "findings.csv",
+            "decisions.csv",
+            "configuracao.json",
+            "hashes.sha256",
+            "metadados/CX1-DOC1.json",
+            "metadados/CX1-DOC2.json",
+            "metadados/CX2-DOC3.json",
         ]
     )
     manifest = json.loads(archive.read("manifest.json"))

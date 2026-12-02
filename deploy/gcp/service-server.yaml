@@ -1,0 +1,110 @@
+# Cloud Run no modo server: PILOTO de uma instância, só depois de ler o ADR-0033.
+# O banco SQLite fica num volume em memória: se a instância for trocada (nova revisão,
+# manutenção), as decisões que ainda não foram para o lote corrigido e para os relatórios
+# se perdem. Para uso de verdade antes da etapa 3, use a VM com disco persistente
+# (docs/guias/google-cloud.md). Troque PROJETO e os nomes dos buckets.
+#
+# Buckets montados pelo Cloud Storage FUSE:
+#   lotes       (só leitura)  /mnt/lotes      lotes que a digitalizadora grava (allowed_roots)
+#   relatorios  (leitura e escrita) /mnt/relatorios  relatórios por caixa, travas e Gestão
+#   saida       (leitura e escrita) /mnt/saida       lote corrigido gravado em pasta
+#   copias      (leitura e escrita) /mnt/copias      cópia diária do banco
+# Segredos no Secret Manager: qa-api-token e qa-admin-token-hash (qa admin token).
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: qa
+  labels:
+    app: qa-digitalizacao
+  annotations:
+    # Só pelo balanceador com IAP (login Google da empresa), nunca direto da internet.
+    run.googleapis.com/ingress: internal-and-cloud-load-balancing
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "1"   # o motor recusa uma segunda instância
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+        run.googleapis.com/execution-environment: gen2   # exigido pelo Cloud Storage FUSE
+    spec:
+      serviceAccountName: qa-motor@PROJETO.iam.gserviceaccount.com
+      containerConcurrency: 40
+      timeoutSeconds: 900
+      containers:
+        - image: southamerica-east1-docker.pkg.dev/PROJETO/qa/qa-digitalizacao:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: QA_MODE
+              value: server
+            - name: QA_DATA_DIR
+              value: /data
+            - name: QA_ALLOWED_ROOTS
+              value: /mnt/lotes
+            - name: QA_REPORTS_DIR
+              value: /mnt/relatorios
+            - name: QA_OUTPUT_DIR
+              value: /mnt/saida
+            - name: QA_BACKUP_DIR
+              value: /mnt/copias
+            - name: QA_RETENTION_DAYS
+              value: "30"
+            - name: QA_BATCH_SETTLE_SECONDS
+              value: "30"
+            - name: QA_WORKERS
+              value: "3"
+            - name: QA_MAX_UPLOAD_MB
+              value: "30"
+            - name: QA_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: qa-api-token
+                  key: latest
+            - name: QA_ADMIN_TOKEN_HASH
+              valueFrom:
+                secretKeyRef:
+                  name: qa-admin-token-hash
+                  key: latest
+          resources:
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          startupProbe:
+            httpGet:
+              path: /health
+            periodSeconds: 5
+            failureThreshold: 24
+          volumeMounts:
+            - { name: dados, mountPath: /data }
+            - { name: lotes, mountPath: /mnt/lotes }
+            - { name: relatorios, mountPath: /mnt/relatorios }
+            - { name: saida, mountPath: /mnt/saida }
+            - { name: copias, mountPath: /mnt/copias }
+      volumes:
+        - name: dados
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+        - name: lotes
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            readOnly: true
+            volumeAttributes:
+              bucketName: PROJETO-qa-lotes
+        - name: relatorios
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            volumeAttributes:
+              bucketName: PROJETO-qa-relatorios
+        - name: saida
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            volumeAttributes:
+              bucketName: PROJETO-qa-saida
+        - name: copias
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            volumeAttributes:
+              bucketName: PROJETO-qa-copias

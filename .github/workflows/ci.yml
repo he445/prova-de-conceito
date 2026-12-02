@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,6 +25,12 @@ jobs:
       - name: Fontes da base sintética
         run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
       - run: uv sync --frozen
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: modelos-${{ hashFiles('models.lock.json') }}
+      - name: Modelos (conferidos pelo SHA-256; a conformidade usa a orientação)
+        run: uv run python ../tools/models/fetch.py --out ../models
       - run: uv run ruff check . ../tools ../conformance
       - run: uv run ruff format --check . ../tools ../conformance
       - run: uv run mypy
@@ -99,6 +106,65 @@ jobs:
             ${{ runner.temp }}/capturas/*.png
             ${{ runner.temp }}/motor.log
 
+  servidor:
+    name: Web app no modo server (abrir pasta do servidor, analisar, salvar em pasta)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Fontes do lote de exemplo
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+      - run: uv sync --frozen --project engine
+      - name: Interface compilada (servida pelo próprio motor)
+        working-directory: ui
+        run: |
+          npm ci
+          VITE_API_URL= npm run build
+          npx playwright install --with-deps chromium
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: modelos-${{ hashFiles('models.lock.json') }}
+      - name: Modelos (conferidos pelo SHA-256)
+        run: uv run --project engine python tools/models/fetch.py --out models
+      - name: Lote de exemplo numa pasta com acento e espaço
+        run: uv run --project engine python tools/synth/synth.py showcase --out "$RUNNER_TEMP/Lotes/Caixa 0412"
+      - name: Lote de três folhas sem número (tela de Sequência)
+        run: uv run --project engine python tools/synth/numbering.py sequencia --out "$RUNNER_TEMP/Lotes/Sequência 01"
+      - name: Caixa de exemplo (manual do conferente)
+        run: uv run --project engine python tools/synth/synth.py selftest --out "$RUNNER_TEMP/Lotes/lote-exemplo"
+      - name: Motor no modo server e fluxo no navegador
+        env:
+          QA_MODE: server
+          QA_API_TOKEN: token-de-teste
+          QA_BATCH_SETTLE_SECONDS: "1"
+          QA_WORKERS: "2"
+        run: |
+          mkdir -p "$RUNNER_TEMP/capturas"
+          out=$(cd engine && uv run qa admin token)
+          admin=$(echo "$out" | sed -n 2p)
+          export QA_ADMIN_TOKEN_HASH=$(echo "$out" | sed -n 4p)
+          export QA_ALLOWED_ROOTS="$RUNNER_TEMP/Lotes" QA_DATA_DIR="$RUNNER_TEMP/data"
+          export QA_UI_DIR="$GITHUB_WORKSPACE/ui/dist" QA_MODELS_DIR="$GITHUB_WORKSPACE/models"
+          (cd engine && nohup uv run python -m qa_engine.entrypoints.http > "$RUNNER_TEMP/motor.log" 2>&1 &)
+          for i in $(seq 1 60); do curl -fsS localhost:8000/health && break; sleep 1; done
+          cd ui && npm run e2e:servidor -- http://localhost:8000/ "$QA_API_TOKEN" "$RUNNER_TEMP/Lotes/Caixa 0412" "$RUNNER_TEMP/capturas" "$admin" "$RUNNER_TEMP/Lotes/Sequência 01" "$RUNNER_TEMP/Lotes/lote-exemplo"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: servidor-capturas
+          path: |
+            ${{ runner.temp }}/capturas/*.png
+            ${{ runner.temp }}/motor.log
+
   contract:
     name: Contrato (Spectral + oasdiff)
     runs-on: ubuntu-24.04
@@ -113,7 +179,7 @@ jobs:
         run: |
           if git cat-file -e "origin/${{ github.base_ref }}:contracts/openapi.yaml" 2>/dev/null; then
             git worktree add /tmp/base "origin/${{ github.base_ref }}"
-            docker run --rm -v /tmp/base:/base -v "$PWD":/head tufin/oasdiff:v1.10.25 \
+            docker run --rm -v /tmp/base:/base -v "$PWD":/head tufin/oasdiff:v1.39.0 \
               breaking /base/contracts/openapi.yaml /head/contracts/openapi.yaml --fail-on ERR \
               || python3 contracts/check_major_bump.py /tmp/base/contracts/openapi.yaml contracts/openapi.yaml
           else
@@ -121,13 +187,19 @@ jobs:
           fi
 
   docs:
-    name: Documentação (mkdocs --strict)
+    name: Documentação (checagens, lint e mkdocs --strict)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen --project engine
+      - name: Links, referência gerada em dia e documentação só em docs/
+        run: uv run --project engine python tools/docs/check_docs.py
+      - name: Lint de Markdown
+        run: npx -y markdownlint-cli2@0.14.0
       - run: uvx --with mkdocs-material==9.5.44 --with "mkdocstrings[python]==0.27.0" --with pymdown-extensions==10.12 mkdocs==1.6.1 build --strict
 
   docker:

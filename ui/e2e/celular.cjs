@@ -24,6 +24,9 @@ const slug = DEVICE.toLowerCase().replace(/\s+/g, '-');
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('requestfailed', (r) => {
     if (booting && r.url().endsWith('/health')) return;
+    // O fluxo de progresso ao vivo é cancelado pela própria tela quando a análise
+    // termina ou quando se sai do painel: não é falha de rede.
+    if (r.url().endsWith('/events') && r.failure()?.errorText === 'net::ERR_ABORTED') return;
     problems.push(`rede: ${r.method()} ${r.url()} ${r.failure()?.errorText}`);
   });
   page.on('response', (r) => r.status() >= 500 && problems.push(`HTTP ${r.status()} ${r.url()}`));
@@ -76,7 +79,7 @@ const slug = DEVICE.toLowerCase().replace(/\s+/g, '-');
   await page.waitForTimeout(800);
   await overflow('sequência (antes)');
   await shot('5-sequencia-antes');
-  await page.getByRole('button', { name: 'Corrigir tudo' }).tap();
+  await page.getByRole('button', { name: 'Corrigir pasta' }).tap();
   await page.locator('.progress-overlay').waitFor({ timeout: 10000 });
   const titles = [];
   for (;;) {
@@ -93,7 +96,7 @@ const slug = DEVICE.toLowerCase().replace(/\s+/g, '-');
   const rescan = (await page.locator('[aria-label="Antes"] .note-rescan').allTextContents()).join(' | ');
   console.log(`[${DEVICE}] depois: ${after} · removidas: ${removed} · redigitalizar: ${rescan}`);
   if (!after.includes('endireitada') || !removed.includes('em branco') || !rescan.toLowerCase().includes('desfoque')) {
-    problems.push('resultado do Corrigir tudo incompleto');
+    problems.push('resultado do Corrigir pasta incompleto');
   }
   await overflow('sequência (depois)');
   await shot('6-sequencia-depois');

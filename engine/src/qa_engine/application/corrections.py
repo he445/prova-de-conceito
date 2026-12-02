@@ -3,13 +3,14 @@
 O original nunca é alterado. A versão corrigida de uma página é sempre o
 original com **todas** as correções de imagem decididas (``correct``),
 aplicadas numa ordem canônica que não depende da ordem das decisões
-(``spec/corrections.md``). Cada versão gravada vira um evento no log só de
+(``docs/especificacoes/corrections.md``). Cada versão gravada vira um evento no log só de
 inserção da porta ``PageVersionStore``; a cópia é reanalisada pelos detectores
 de página antes de ir para a saída.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -128,8 +129,12 @@ def reanalyze(
     dpi: float | None,
     profile: Profile,
     baselines: Mapping[str, Mapping[str, Stats]],
+    station_id: str | None = None,
 ) -> tuple[str, ...]:
-    """Regras de página que ainda disparam numa imagem corrigida."""
+    """Regras de página que ainda disparam numa imagem corrigida.
+
+    Usa os parâmetros da estação da página, como na análise.
+    """
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     scale = ANALYSIS_DPI / dpi if dpi else 1240 / min(gray.shape)
     size = (max(1, round(gray.shape[1] * scale)), max(1, round(gray.shape[0] * scale)))
@@ -138,9 +143,9 @@ def reanalyze(
     features = compute_features(small)
     remaining: list[str] = []
     for detector in PAGE_DETECTORS:
-        if not profile.enabled(detector.id):
+        if not profile.enabled(detector.id, station_id):
             continue
-        params = profile.params(detector.id)
+        params = profile.params(detector.id, station_id)
         obs = detector.measure(raster, features, params)
         if detector.evaluate(obs, baselines.get(detector.id, {}), params) is not None:
             remaining.append(detector.id)
@@ -201,20 +206,35 @@ def describe_correction(action: CorrectionAction | str, params: Mapping[str, Any
     }.get(action, action.value)
 
 
-def current_version(store: PageVersionStore, page_id: str, chain_ids: Sequence[str]) -> str | None:
-    """Nome da versão gravada mais recente cuja cadeia é exatamente ``chain_ids``.
+def chain_key(chain: Sequence[Finding]) -> list[tuple[str, str, str]]:
+    """O que identifica uma cadeia: sinalização, ação e parâmetros (o ângulo pode mudar)."""
+    return [
+        (f.id, f.correction.action.value, json.dumps(dict(f.correction.params), sort_keys=True))
+        for f in chain
+    ]
+
+
+def current_version(store: PageVersionStore, page_id: str, chain: Sequence[Finding]) -> str | None:
+    """Nome da versão gravada mais recente cuja cadeia é exatamente ``chain``.
+
+    Compara sinalização, ação e parâmetros: uma rotação que mudou de 90° para 270°
+    não reaproveita a cópia antiga.
 
     Returns:
         O nome do arquivo, ou ``None`` se não há versão gravada para essa cadeia
         (ou se a cadeia é vazia: vale o original).
     """
-    wanted = list(chain_ids)
+    wanted = chain_key(chain)
     if not wanted:
         return None
     for event in reversed(store.events()):
-        if event.get("page_id") != page_id:
+        if event.get("page_id") != page_id or not event.get("output"):
             continue
-        if [c["finding_id"] for c in event["chain"]] == wanted and event.get("output"):
+        got = [
+            (c["finding_id"], c["action"], json.dumps(c.get("params", {}), sort_keys=True))
+            for c in event["chain"]
+        ]
+        if got == wanted:
             name: str = event["output"]
             return name
     return None
@@ -235,6 +255,7 @@ def refresh_page(
     finding_ids: Sequence[str],
     reviewer: str,
     operation_id: str | None = None,
+    station_id: str | None = None,
 ) -> AppliedCorrection:
     """Garante que a versão corrigida da página corresponde à cadeia e registra o evento.
 
@@ -255,9 +276,10 @@ def refresh_page(
         finding_ids: sinalizações que mudaram neste evento.
         reviewer: quem decidiu.
         operation_id: operação em lote, se houver.
+        station_id: estação da página (parâmetros da reanálise).
     """
     ids = [f.id for f in chain]
-    output = current_version(store, page_id, ids)
+    output = current_version(store, page_id, chain)
     sha: str | None = None
     remaining: tuple[str, ...] = ()
     if chain:
@@ -274,7 +296,7 @@ def refresh_page(
                 ),
                 None,
             )
-        remaining = reanalyze(image, dpi, profile, baselines)
+        remaining = reanalyze(image, dpi, profile, baselines, station_id)
     stored = store.append(
         {
             "event": event,

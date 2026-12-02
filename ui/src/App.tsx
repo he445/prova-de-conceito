@@ -1,6 +1,6 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { getSession, logout, onSessionChange, type Health } from "./api/client";
-import { EngineContext } from "./api/engine";
+import { EngineContext, hasCapability } from "./api/engine";
 import { href, useRoute, type Route } from "./router";
 import { Batch } from "./screens/Batch";
 import { Boot } from "./screens/Boot";
@@ -11,6 +11,12 @@ import { Profiles } from "./screens/Profiles";
 import { Reports } from "./screens/Reports";
 import { Review } from "./screens/Review";
 import { Sequence } from "./screens/Sequence";
+import { Settings } from "./screens/Settings";
+import { Diagnostics } from "./screens/Diagnostics";
+import { Management } from "./screens/Management";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ShortcutsHelp } from "./components/ShortcutsHelp";
+import { isHelpKey } from "./lib/keys";
 
 function useSession() {
   return useSyncExternalStore(onSessionChange, getSession);
@@ -29,6 +35,16 @@ export function App() {
 function Shell({ engine }: { engine: Health }) {
   const route = useRoute();
   const session = useSession();
+  const [help, setHelp] = useState(false);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!isHelpKey(e)) return;
+      e.preventDefault();
+      setHelp(true);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const ready = Boolean(session.reviewer) && (!engine.auth_required || Boolean(session.token));
   if (!ready) return <Login engine={engine} />;
   const batchId = "id" in route ? route.id : null;
@@ -47,12 +63,28 @@ function Shell({ engine }: { engine: Health }) {
           </nav>
         )}
         <div className="topbar-right">
-          <a href={href({ name: "profiles" })}>Perfis</a>
+          {hasCapability(engine, "settings") ? (
+            <a href={href({ name: "settings" })}>Configurações</a>
+          ) : (
+            <a href={href({ name: "profiles" })}>Perfis</a>
+          )}
+          {hasCapability(engine, "folder_export") && <a href={href({ name: "management" })}>Gestão</a>}
+          {engine.admin && <a href={href({ name: "diagnostics" })}>Diagnóstico</a>}
+          <button className="link" onClick={() => setHelp(true)} title="Tecla ?">Atalhos</button>
           <span className="muted reviewer-name">{session.reviewer}</span>
+          <span className="muted small" title="Versão do motor">v{engine.version}</span>
           <button className="link" onClick={logout}>{session.token ? "Sair" : "Trocar"}</button>
         </div>
       </header>
-      <Screen route={route} />
+      <ErrorBoundary key={route.name}>
+        <Screen route={route} />
+      </ErrorBoundary>
+      {help && (
+        <ShortcutsHelp
+          first={route.name === "review" ? "review" : route.name === "sequence" ? "sequence" : undefined}
+          onClose={() => setHelp(false)}
+        />
+      )}
     </div>
   );
 }
@@ -72,10 +104,16 @@ function Screen({ route }: { route: Route }) {
       return <Home />;
     case "profiles":
       return <Profiles />;
+    case "settings":
+      return <Settings />;
+    case "diagnostics":
+      return <Diagnostics />;
+    case "management":
+      return <Management />;
     case "batch":
       return <Batch id={route.id} />;
     case "review":
-      return <Review id={route.id} />;
+      return <Review id={route.id} doc={route.doc} />;
     case "sequence":
       return <Sequence id={route.id} doc={route.doc} />;
     case "metadata":

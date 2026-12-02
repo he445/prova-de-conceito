@@ -10,6 +10,11 @@ import {
   saveState,
   skippedText,
   mergeApplied,
+  lastShown,
+  foliosText,
+  massDecisionPlan,
+  operationSummary,
+  similarCounts,
   unsavedOperation,
   unsavedOperations,
 } from "./corrections";
@@ -117,6 +122,10 @@ describe("teclado da sequência e do zoom", () => {
     expect(zoomModalKey({ key: "ArrowLeft" })).toBe("prev");
     expect(zoomModalKey({ key: "ArrowRight" })).toBe("next");
     expect(zoomModalKey({ key: " " })).toBe("zoom");
+    expect(zoomModalKey({ key: "a" })).toBe("approve");
+    expect(zoomModalKey({ key: "A" })).toBe("approve");
+    expect(zoomModalKey({ key: "a", ctrlKey: true })).toBeNull();
+    expect(zoomModalKey({ key: "o" })).toBe("source_defect");
     expect(zoomModalKey({ key: "ArrowUp" })).toBeNull();
     expect(zoomModalKey({ key: "ArrowLeft", metaKey: true })).toBeNull();
   });
@@ -194,5 +203,97 @@ describe("operações e faixa Depois", () => {
     const done = op("applied", 1, 1, { result });
     expect(skippedText(done, new Set(["d2"]))).toBe("1 página faltando (decida abaixo)");
     expect(skippedText(done)).toBe("1 página faltando (decida abaixo) · 1 precisa redigitalizar");
+  });
+});
+
+describe("Decidir semelhantes e Corrigir pasta (ADR-0024)", () => {
+  const finding = (id: string, rule: string, target: string, decided = false) =>
+    ({
+      id,
+      rule,
+      target: { kind: "page", id: target },
+      ...(decided ? { decision: { action: "approve", reviewer: "g1", decided_at: "2026-11-18T10:00:00Z" } } : {}),
+    }) as unknown as import("../api/types").Finding;
+  const report = {
+    pages: [],
+    findings: [
+      finding("1", "low_resolution", "p1"),
+      finding("2", "low_resolution", "p2"),
+      finding("3", "low_resolution", "p9"),
+      finding("4", "low_resolution", "p1", true),
+      finding("5", "skew", "p1"),
+    ],
+  };
+
+  it("conta as pendentes da mesma regra na pasta e na caixa", () => {
+    expect(similarCounts(report, "low_resolution", { id: "d1", page_ids: ["p1", "p2"] })).toEqual({ folder: 2, box: 3 });
+    expect(similarCounts(report, "low_resolution", undefined)).toEqual({ folder: 0, box: 3 });
+    expect(similarCounts(report, "blur", { id: "d1", page_ids: ["p1"] })).toEqual({ folder: 0, box: 0 });
+  });
+
+  it("decisão em lote não conta como correção a salvar", () => {
+    const decided = op("applied", 3, 3, {
+      id: "dec",
+      action: "approve",
+      rule: "low_resolution",
+      result: { applied_total: 3, applied_by_rule: { low_resolution: 3 }, skipped_total: 0, skipped: [], pages: [] },
+    });
+    expect(unsavedOperations([decided], "d1")).toEqual([]);
+  });
+
+  it("resume o que a operação fez", () => {
+    const result = (n: number, skipped = 0) => ({ applied_total: n, applied_by_rule: {}, skipped_total: skipped, skipped: [], pages: [] });
+    expect(operationSummary(op("applied", 1, 1, { action: "approve", rule: "low_resolution", result: result(400) }))).toBe(
+      "Caixa: 400 × Resolução abaixo do exigido aprovada(s).",
+    );
+    expect(
+      operationSummary(op("applied", 1, 1, { scope: { kind: "document", id: "d1" }, result: result(3, 2) }), "CX1/DOC1"),
+    ).toBe("Pasta CX1/DOC1: 3 correção(ões) aplicada(s); 2 pedem decisão humana ou redigitalização.");
+    expect(operationSummary(op("applied", 0, 0, { partial: true, result: result(0) }))).toContain("só as pastas já prontas");
+    // Aprovar tudo (ADR-0031): decisão sem regra, com ressalva e páginas faltando.
+    expect(
+      operationSummary(op("applied", 2, 2, { action: "source_defect", note: "papel manchado", include_missing: true, result: result(220) })),
+    ).toBe("Caixa: 220 sinalização(ões) como defeito de origem, com as páginas faltando. Ressalva: “papel manchado”.");
+    expect(progressView(op("running", 1, 12, { action: "source_defect" })).title).toBe("Decidindo: processo 1 de 12");
+  });
+});
+
+describe("lastShown", () => {
+  it("mostra a última operação só enquanto há o que acompanhar ou desfazer", () => {
+    expect(lastShown(undefined)).toBeUndefined();
+    expect(lastShown([op("running", 1, 3)])?.status).toBe("running");
+    expect(lastShown([op("applied", 3, 3), op("undone")])?.status).toBe("applied");
+    expect(lastShown([op("undone"), op("applied", 3, 3)])).toBeUndefined();
+    expect(lastShown([op("saved", 3, 3)])).toBeUndefined();
+  });
+});
+
+describe("aprovar tudo como defeito de origem (painel)", () => {
+  const f = (id: string, rule: string, target: string, extra: object = {}) =>
+    ({ id, rule, message: "", target: { kind: rule === "missing_page" ? "document" : "page", id: target },
+       correction: { params: {} }, ...extra }) as never;
+  const report = {
+    documents: [{ id: "d1", name: "CX1/proc-7", page_ids: ["p1"] }],
+    pages: [{ id: "p1", document_id: "d1" }],
+    findings: [
+      f("1", "blank_page", "p1"),
+      f("2", "blank_page", "p1"),
+      f("3", "skew", "p1"),
+      f("4", "skew", "p1", { decision: { action: "approve" } }),
+      f("5", "missing_page", "d1", { message: "Faltam fls. 13 a 14.", correction: { params: { missing: ["13", "14"] } } }),
+    ],
+  } as never;
+
+  it("pega tudo sem decisão e separa página faltando, com pasta e folhas", () => {
+    const plan = massDecisionPlan(report);
+    expect(plan.ids).toEqual(["1", "2", "3"]);
+    expect(plan.byRule).toEqual([["blank_page", 2], ["skew", 1]]);
+    expect(plan.missing).toEqual([{ id: "5", folder: "CX1/proc-7", folios: ["13", "14"], message: "Faltam fls. 13 a 14." }]);
+  });
+
+  it("escreve as folhas como no relatório da caixa", () => {
+    expect(foliosText(["7"])).toBe("fls. 7");
+    expect(foliosText(["13", "14", "15"])).toBe("fls. 13, 14 e 15");
+    expect(foliosText([])).toBe("");
   });
 });

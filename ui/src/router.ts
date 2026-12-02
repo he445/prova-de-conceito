@@ -5,8 +5,11 @@ export type Route =
   | { name: "login" }
   | { name: "home" }
   | { name: "profiles" }
+  | { name: "settings" }
+  | { name: "diagnostics" }
+  | { name: "management" }
   | { name: "batch"; id: string }
-  | { name: "review"; id: string }
+  | { name: "review"; id: string; doc?: string }
   | { name: "sequence"; id: string; doc?: string }
   | { name: "metadata"; id: string; doc?: string }
   | { name: "reports"; id: string };
@@ -16,8 +19,11 @@ export function parseRoute(hash: string): Route {
   const [head, id, sub, extra] = parts;
   if (head === "login") return { name: "login" };
   if (head === "profiles") return { name: "profiles" };
+  if (head === "settings") return { name: "settings" };
+  if (head === "admin" && id === "diagnostics") return { name: "diagnostics" };
+  if (head === "management") return { name: "management" };
   if (head === "batches" && id) {
-    if (sub === "review") return { name: "review", id };
+    if (sub === "review") return { name: "review", id, doc: extra };
     if (sub === "sequence") return { name: "sequence", id, doc: extra };
     if (sub === "metadata") return { name: "metadata", id, doc: extra };
     if (sub === "reports") return { name: "reports", id };
@@ -34,12 +40,17 @@ export function href(route: Route): string {
       return "#/";
     case "profiles":
       return "#/profiles";
+    case "settings":
+      return "#/settings";
+    case "diagnostics":
+      return "#/admin/diagnostics";
+    case "management":
+      return "#/management";
     case "batch":
       return `#/batches/${route.id}`;
-    case "review":
-      return `#/batches/${route.id}/review`;
     case "reports":
       return `#/batches/${route.id}/reports`;
+    case "review":
     case "sequence":
     case "metadata":
       return `#/batches/${route.id}/${route.name}${route.doc ? `/${route.doc}` : ""}`;

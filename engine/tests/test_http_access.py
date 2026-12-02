@@ -164,3 +164,75 @@ def test_port_follows_the_hosting_platform() -> None:
     assert port_from_env({}) == 8000
     assert port_from_env({"PORT": "10000"}) == 10000  # Render define PORT
     assert port_from_env({"PORT": "10000", "QA_PORT": "9000"}) == 9000
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("cloud", ["upload", "synthetic_only"]),
+        ("server", ["upload", "folder_export", "settings"]),
+    ],
+)
+def test_health_declares_mode_and_capabilities(
+    tmp_path: Path, full_profile_path: Path, mode: str, expected: list[str]
+) -> None:
+    with make_client(tmp_path, full_profile_path, mode=mode) as c:
+        health = c.get("/health").json()
+        validate(health, "health.schema.json")
+        assert health["mode"] == mode
+        assert health["capabilities"] == expected
+        # O web app não tem sessão do sistema operacional nem rotas do programa desktop.
+        assert c.get("/session").status_code == 404
+        assert c.post("/session/exchange", json={"code": "x"}).status_code == 404
+        assert c.post("/desktop/focus").status_code == 404
+
+
+def test_server_with_allowed_roots_opens_folders_and_locks_boxes(
+    tmp_path: Path, full_profile_path: Path
+) -> None:
+    with make_client(tmp_path, full_profile_path, mode="server", allowed_roots=(tmp_path,)) as c:
+        caps = c.get("/health").json()["capabilities"]
+        assert caps == ["upload", "folder_export", "settings", "local_batches", "box_locks"]
+
+
+def test_local_batches_require_the_token(tmp_path: Path, full_profile_path: Path) -> None:
+    with make_client(
+        tmp_path, full_profile_path, mode="server", api_token="t", allowed_roots=(tmp_path,)
+    ) as c:
+        assert c.post("/local-batches", json={"path": "x"}).status_code == 401
+        assert c.get("/settings").status_code == 401
+
+
+def test_logs_are_json_on_cloud_run() -> None:
+    import json
+    import logging
+
+    from qa_engine.adapters.logs import CloudLoggingFormatter
+    from qa_engine.entrypoints.http.__main__ import log_format
+
+    assert log_format({}) == "text"
+    assert log_format({"K_SERVICE": "qa"}) == "json"
+    assert log_format({"K_SERVICE": "qa", "QA_LOG_FORMAT": "text"}) == "text"
+    record = logging.LogRecord(
+        "qa_engine.http", logging.WARNING, "x.py", 1, "lote em /home/maria/lote", None, None
+    )
+    entry = json.loads(CloudLoggingFormatter().format(record))
+    assert entry["severity"] == "WARNING" and "maria" not in entry["message"]
+
+
+def test_instance_name_follows_cloud_run() -> None:
+    from qa_engine.entrypoints.http.app import instance_name
+
+    assert instance_name({"QA_INSTANCE_NAME": "qa-sp"}) == "qa-sp"
+    assert instance_name({"K_SERVICE": "qa", "K_REVISION": "qa-00007-abc"}) == "qa-00007-abc"
+    assert instance_name({})
+
+
+def test_second_engine_on_the_same_data_dir_is_refused(
+    tmp_path: Path, full_profile_path: Path
+) -> None:
+    with (
+        make_client(tmp_path, full_profile_path, mode="server"),
+        pytest.raises(RuntimeError, match="max-instances=1"),
+    ):
+        make_client(tmp_path, full_profile_path, mode="server")

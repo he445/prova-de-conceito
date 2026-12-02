@@ -23,7 +23,9 @@ export function Boot({ onReady }: { onReady: (engine: Health) => void }) {
       signal: ctrl.signal,
       onAttempt: (attempt, elapsedMs) => !ctrl.signal.aborted && setState({ phase: "waiting", attempt, elapsedMs }),
     })
-      .then((engine) => !ctrl.signal.aborted && onReady(engine))
+      .then((engine) => {
+        if (!ctrl.signal.aborted) onReady(engine);
+      })
       .catch((err: unknown) => !ctrl.signal.aborted && setState({ phase: "failed", message: err instanceof Error ? err.message : String(err) }));
     return () => ctrl.abort();
   }, [run, onReady]);

@@ -8,7 +8,9 @@
     "status",
     "version",
     "auth_required",
-    "demo_batches"
+    "demo_batches",
+    "mode",
+    "capabilities"
   ],
   "properties": {
     "status": {
@@ -25,6 +27,57 @@
       "type": "integer",
       "minimum": 0,
       "description": "Quantos lotes de demonstração o servidor tem prontos."
+    },
+    "mode": {
+      "enum": [
+        "cloud",
+        "server"
+      ],
+      "description": "Como o motor está rodando (QA_MODE): demonstração com documentos sintéticos ou públicos (cloud) ou uso de verdade num servidor da empresa ou no Google Cloud (server)."
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "upload",
+          "demo_batches",
+          "local_batches",
+          "folder_export",
+          "synthetic_only",
+          "settings",
+          "box_locks"
+        ]
+      },
+      "description": "O que este motor oferece; a interface mostra só o que está aqui. upload: enviar lote pelo navegador. demo_batches: lotes de demonstração no servidor. local_batches: abrir pasta do servidor dentro de allowed_roots (POST /local-batches). folder_export: gravar o lote corrigido na pasta de saída do servidor e ver a Gestão. synthetic_only: só documentos sintéticos ou públicos, com apagamento automático. settings: tela de configurações (ajustes das digitalizadoras e, só leitura, a configuração do servidor). box_locks: trava por caixa ao abrir lote por pasta (GET /batches/{batch_id}/box-locks)."
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checked",
+        "ok",
+        "problems"
+      ],
+      "description": "Conferência dos modelos embarcados (SHA-256 contra models.lock.json). Com problema, a análise fica bloqueada.",
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "admin": {
+      "type": "boolean",
+      "description": "Há token de administrador configurado neste servidor (Diagnóstico e ajustes de perfil ligados)."
     }
   }
 }

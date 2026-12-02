@@ -1,4 +1,4 @@
-# Tolerâncias da suíte de conformidade (seção 16 do ADD). Valem para qualquer implementação.
+# Tolerâncias da suíte de conformidade (docs/testes/conformidade.md). Valem para qualquer implementação.
 version: 1
 measures:
   skew:
@@ -14,7 +14,16 @@ measures:
     field: measure
     expected: params.fraction
     rel: 0.02
+  orientation:
+    # O ângulo detectado é o giro horário que a página sofreu; a correção desfaz.
+    field: correction.params.detected_deg
+    expected: params.angle_deg
+    abs: 0
 # Regras extras aceitas no mesmo alvo de um defeito esperado, com a justificativa.
 co_occurrence:
   blur: [exposure]            # desfoque reduz o contraste papel-tinta medido
   low_resolution: [exposure]  # reamostragem para 150-200 dpi suaviza os traços
+  skew: [orientation]         # texto muito inclinado tira a certeza de 0°: "orientação incerta", para revisão
+# Regras extras aceitas no alvo de um defeito esperado cuja regra o perfil desliga.
+when_disabled:
+  duplicate_page: [numbering_review]  # sem a regra de duplicata, a cópia repete a numeração

@@ -14,13 +14,142 @@ export interface paths {
         /**
          * Saúde do serviço
          * @description Público. A interface consulta esta rota ao abrir: espera o motor acordar (no plano
-         *     gratuito do Render leva até 1 minuto) e descobre se precisa pedir token
-         *     (`auth_required`) ou só o nome do revisor.
+         *     gratuito do Render leva até 1 minuto), descobre se precisa pedir token
+         *     (`auth_required`) e, por `mode` e `capabilities`, o que mostrar. O mesmo build da
+         *     interface serve a demonstração (`cloud`) e o uso de verdade (`server`).
          *
          */
         get: operations["getHealth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Configuração do servidor, com a origem de cada valor
+         * @description Só no modo `server` (`settings` em `capabilities`). Mostra o valor efetivo de cada
+         *     chave e de onde veio (padrão, arquivo `QA_CONFIG_FILE` ou variável `QA_*`). Segredos
+         *     (`api_token`, `admin_token_hash`) nunca são devolvidos.
+         *
+         */
+        get: operations["getSettings"];
+        /**
+         * Mudar a configuração do usuário
+         * @description Valida cada chave contra `settings.schema.json` e só então grava no arquivo do
+         *     usuário. Chave travada pelo arquivo da máquina ou valor inválido: 422 com a lista
+         *     `problems` (chave, origem e valor esperado), e nada é gravado. No servidor não há
+         *     arquivo do usuário: a configuração muda na implantação e esta rota responde 409.
+         *
+         */
+        put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/diagnostics/client-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Registrar um erro da interface
+         * @description Erros de tela e de JavaScript vão para o diagnóstico, sem imagem nem texto de documento.
+         */
+        post: operations["reportClientError"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cartões, erros por dia e erros agrupados por assinatura
+         * @description Junta os registros deste computador e, com `diagnostics_dir`, os de todas as máquinas.
+         *     Sem token de administrador configurado: 404. Token errado: 401; cinco erros seguidos
+         *     bloqueiam por um minuto (429).
+         *
+         */
+        get: operations["listDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/diagnostics/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pacote para anexar num chamado (zip com registros, versão e configuração sem segredos) */
+        get: operations["exportDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/diagnostics/{signature}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pilha de chamadas e linha do tempo de um grupo de erros */
+        get: operations["getDiagnostic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/diagnostics/{signature}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Marcar um grupo de erros como resolvido
+         * @description Volta a ficar aberto se o erro ocorrer de novo depois da resolução.
+         */
+        post: operations["resolveDiagnostic"];
         delete?: never;
         options?: never;
         head?: never;
@@ -93,6 +222,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abrir um lote numa pasta do servidor (modo server com allowed_roots)
+         * @description Lê o lote no lugar, só para leitura: nada é copiado nem alterado na pasta original.
+         *     Recusado (403) fora de `allowed_roots`; 404 se a pasta não existe; 422 se não é uma
+         *     pasta ou não tem imagens. Antes de analisar, espera `batch_settle_seconds` sem
+         *     nenhum arquivo mudar e tira um retrato (tamanho, data e SHA-256 de cada arquivo).
+         *     Se a pasta mudar durante a revisão, salvar o lote corrigido é recusado (409).
+         *     Só existe no modo `server` com `allowed_roots` (`local_batches` em `/health`): a
+         *     pasta é um compartilhamento da rede interna montado no servidor ou um bucket do
+         *     Cloud Storage montado no Cloud Run.
+         *
+         *     Trava por caixa: abrir o lote trava cada caixa dele em nome de `reviewer` (na pasta
+         *     compartilhada de relatórios, ou só neste servidor sem ela). Caixa em conferência por
+         *     outra pessoa responde 409 com quem, onde e desde quando. Trava sem renovação há mais
+         *     de dez minutos é abandonada: com `take_over`, é assumida e o fato fica registrado.
+         *
+         */
+        post: operations["openLocalBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/batches/{batch_id}": {
         parameters: {
             query?: never;
@@ -124,6 +286,10 @@ export interface paths {
         /**
          * Progresso em tempo real (Server-Sent Events)
          * @description Cada evento `progress` traz um BatchStatus em JSON; o fluxo termina com `done`.
+         *     Liberação por processo: `document_ready` sai uma vez para cada processo que fica
+         *     pronto para conferir, com `id`, `name`, `ready` (quantos prontos) e `pending`
+         *     (quantos faltam).
+         *
          */
         get: operations["streamBatchEvents"];
         put?: never;
@@ -216,11 +382,16 @@ export interface paths {
         get: operations["listBulkCorrections"];
         put?: never;
         /**
-         * Corrigir tudo (documento ou lote inteiro)
-         * @description Decide `correct` em todas as sinalizações PENDENTES com correção automática do escopo:
-         *     correções de imagem (aplicadas numa cópia), remoção de página em branco e reordenação
-         *     pela numeração. Página faltando, defeitos que exigem redigitalização e o que pede
-         *     decisão humana ficam pendentes e voltam em `result.skipped`. Roda em segundo plano;
+         * Corrigir pasta, Corrigir tudo ou Decidir semelhantes
+         * @description Sem `action`: decide `correct` em todas as sinalizações PENDENTES com correção
+         *     automática do escopo (a pasta, `document`, ou a caixa, `batch`), opcionalmente só de
+         *     `rule`: correções de imagem (aplicadas numa cópia), remoção de página em branco e
+         *     reordenação pela numeração. Página faltando, defeitos que exigem redigitalização e o
+         *     que pede decisão humana ficam pendentes e voltam em `result.skipped`.
+         *     Com `rule` e `action` (Decidir semelhantes): a mesma decisão em todas as pendentes
+         *     da regra no escopo; `missing_page` responde 422.
+         *     Com a caixa em análise, vale para os processos já prontos: pasta ainda em análise
+         *     responde 409 e a caixa inteira volta com `partial` (ADR-0024). Roda em segundo plano;
          *     acompanhe o progresso real em `GET /bulk-corrections/{operation_id}`.
          *
          */
@@ -294,13 +465,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Salvar correções e gerar o lote corrigido (.zip)
-         * @description Confirma as operações de correção ainda não salvas e gera
-         *     `exports/lote-corrigido.zip`: mesma estrutura de pastas, ordem final, páginas
+         * Salvar correções e gerar o lote corrigido (.zip ou pasta)
+         * @description Confirma as operações de correção ainda não salvas e gera o lote corrigido:
+         *     `exports/lote-corrigido.zip` ou, com `destination: folder`, a pasta
+         *     `output_dir/<lote>-corrigido-<data-hora>`, gravada num temporário e renomeada só
+         *     quando termina (nunca fica uma pasta pela metade com o nome final). Mesma estrutura de pastas, ordem final, páginas
          *     removidas fora, versão corrigida mais recente, arquivos renumerados (0001.tif...),
          *     TIFF com compressão sem perda (Deflate) e DPI do original, mais `manifest.json`
-         *     (schemas/corrected-manifest.schema.json) e `manifest.csv`. O original nunca é
-         *     alterado. Recusado (409) enquanto houver página faltando sem decisão.
+         *     (schemas/corrected-manifest.schema.json), `manifest.csv`, `report.json`,
+         *     `findings.csv` e `decisions.csv` (registro de decisões). O original nunca é
+         *     alterado. Recusado (409) enquanto houver página faltando sem decisão ou se a pasta
+         *     original de um lote local mudou desde a análise.
          *
          */
         post: operations["saveCorrectedBatch"];
@@ -339,6 +514,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{page_id}/numbering-crop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Recorte da região onde a numeração foi lida
+         * @description Região do canto (vista de pé, 150 dpi) onde o leitor por imagem achou a numeração
+         *     de folha, para o revisor conferir na tela de Sequência. 404 quando a numeração veio
+         *     de `numbering.json` ou a página não foi lida.
+         *
+         */
+        get: operations["getNumberingCrop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/batches/{batch_id}/box-locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Travas das caixas do lote (quem conferia, se foi assumida, onde vale)
+         * @description Caixas que este lote travou: travada (`held`), assumida por outra pessoa (`lost`,
+         *     com quem assumiu) ou solta quando a caixa foi concluída (`released`). `scope` diz
+         *     se a trava vale para todas as instâncias do motor (pasta compartilhada) ou só neste
+         *     servidor. Sem `box_locks` em `/health`, ou em lote que não foi aberto por pasta,
+         *     `enabled` é falso.
+         *
+         */
+        get: operations["getBoxLocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/batches/{batch_id}/box-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+            };
+            cookie?: never;
+        };
+        /** Relatórios por caixa do lote (todas as versões) */
+        get: operations["listBoxReports"];
+        put?: never;
+        /**
+         * Gerar o relatório das caixas concluídas
+         * @description Para cada caixa com todas as decisões tomadas, grava o relatório (JSON e PDF) na
+         *     pasta de saída e, com `reports_dir`, na pasta compartilhada. Só sai uma versão nova
+         *     quando as pendências mudaram desde a última. Salvar o lote corrigido faz o mesmo.
+         *
+         */
+        post: operations["generateBoxReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/management": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gestão (relatórios por caixa de todas as máquinas)
+         * @description Lê os relatórios por caixa de `reports_dir` (todas as máquinas) ou, sem ela, os
+         *     deste computador. Uma caixa entra no período em que foi concluída; o estado é o da
+         *     versão mais nova até o fim do período. Arquivos ilegíveis ou fora do contrato são
+         *     pulados e contados em `source.skipped`.
+         *
+         */
+        get: operations["getManagement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/management/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** PDF de um relatório por caixa da Gestão */
+        get: operations["getManagementReportPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/box-reports/{report_id}.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        /** PDF de uma versão do relatório por caixa */
+        get: operations["getBoxReportPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{page_id}/rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Girar a página na cópia (rotação escolhida pelo revisor)
+         * @description Giro horário total. Vira uma decisão auditada numa sinalização `orientation`: a do
+         *     modelo, se houver (a rotação proposta passa a ser a escolhida), ou uma nova. A cópia
+         *     corrigida é regravada e vai para o lote corrigido. `angle_deg: 0` aprova a
+         *     sinalização existente (não girar).
+         *
+         */
+        put: operations["setPageRotation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{page_id}/numbering": {
         parameters: {
             query?: never;
@@ -356,6 +695,88 @@ export interface paths {
         put: operations["putPageNumbering"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/batches/{batch_id}/documents/{document_id}/numbering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Numeração digitada e ordem das páginas de um documento (tela de Sequência)
+         * @description Grava a numeração digitada de uma ou mais páginas (null desfaz) e, se vier, a ordem
+         *     escolhida pelo revisor (null desfaz). A sequência do documento é resolvida de novo,
+         *     na ordem manual quando houver: estado, ordem proposta, lacunas e sinalizações de
+         *     sequência recalculados. A ordem manual vale sobre a proposta no lote corrigido.
+         *     Tudo é validado antes de gravar: valor que não é folha, página de outro documento
+         *     ou ordem que não seja uma permutação das páginas dão 422 sem mudar nada.
+         *
+         */
+        put: operations["putDocumentNumbering"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/batches/{batch_id}/documents/{document_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inserir uma folha que apareceu depois (arrastar para a Sequência)
+         * @description Guarda a folha na área de complementos do lote (nunca na pasta original), analisa
+         *     com as regras do lote (linha de base gravada) e lê o número. Entra na posição
+         *     enviada ou, sem ela, na sugerida pelo número lido. A sequência é resolvida de novo
+         *     (a lacuna fecha) e o relatório da caixa sai em versão nova se a caixa estava
+         *     concluída. Uma folha por arquivo. Só depois da análise da caixa. A caixa reaberta
+         *     volta a ser travada; em conferência noutra máquina, 409 (`box-locked.schema.json`).
+         *
+         */
+        post: operations["insertDocumentPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/batches/{batch_id}/documents/{document_id}/pages/{page_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Desfazer a inserção de uma folha
+         * @description Só folhas inseridas depois. A auditoria (quem inseriu e quem removeu) fica.
+         */
+        delete: operations["removeDocumentPage"];
         options?: never;
         head?: never;
         patch?: never;
@@ -459,6 +880,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/{profile_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Regras do perfil para uma estação, com a origem de cada valor */
+        get: operations["getProfileRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{profile_id}": {
         parameters: {
             query?: never;
@@ -470,8 +908,36 @@ export interface paths {
         };
         /** Ler um perfil */
         get: operations["getProfile"];
-        /** Criar ou atualizar um perfil (validado contra o esquema) */
+        /**
+         * Criar ou atualizar um perfil (validado contra o esquema)
+         * @description Perfis, ajustes das digitalizadoras, limites de orientação e numeração: fora da
+         *     demonstração, exigem o token de administrador (`X-Admin-Token`); sem token
+         *     configurado no computador, 403. Cada mudança entra no histórico de configuração.
+         *
+         */
         put: operations["putProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/config-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Histórico de configuração (mais nova primeiro)
+         * @description Quem mudou, quando, o valor anterior e o novo, para a configuração deste
+         *     computador e para os perfis. Também vai no resumo de configuração de cada lote.
+         *
+         */
+        get: operations["getConfigHistory"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -489,6 +955,13 @@ export interface components {
             title: string;
             status: number;
             detail?: string;
+            /** @description Valores recusados, um por chave (configuração inválida). */
+            problems?: {
+                key: string;
+                source: string;
+                expected: string;
+                value?: unknown;
+            }[];
         };
         /** Health */
         "health.schema": {
@@ -499,6 +972,236 @@ export interface components {
             auth_required: boolean;
             /** @description Quantos lotes de demonstração o servidor tem prontos. */
             demo_batches: number;
+            /**
+             * @description Como o motor está rodando (QA_MODE): demonstração com documentos sintéticos ou públicos (cloud) ou uso de verdade num servidor da empresa ou no Google Cloud (server).
+             * @enum {unknown}
+             */
+            mode: "cloud" | "server";
+            /** @description O que este motor oferece; a interface mostra só o que está aqui. upload: enviar lote pelo navegador. demo_batches: lotes de demonstração no servidor. local_batches: abrir pasta do servidor dentro de allowed_roots (POST /local-batches). folder_export: gravar o lote corrigido na pasta de saída do servidor e ver a Gestão. synthetic_only: só documentos sintéticos ou públicos, com apagamento automático. settings: tela de configurações (ajustes das digitalizadoras e, só leitura, a configuração do servidor). box_locks: trava por caixa ao abrir lote por pasta (GET /batches/{batch_id}/box-locks). */
+            capabilities: ("upload" | "demo_batches" | "local_batches" | "folder_export" | "synthetic_only" | "settings" | "box_locks")[];
+            /** @description Conferência dos modelos embarcados (SHA-256 contra models.lock.json). Com problema, a análise fica bloqueada. */
+            models?: {
+                checked: boolean;
+                ok: boolean;
+                problems: string[];
+            };
+            /** @description Há token de administrador configurado neste servidor (Diagnóstico e ajustes de perfil ligados). */
+            admin?: boolean;
+        };
+        /**
+         * Settings
+         * @description Configuração do servidor: pastas, recursos e acesso. Descreve o servidor, não o padrão de qualidade (esse fica no perfil). Camadas, da mais fraca para a mais forte: padrões embutidos, arquivo da máquina (QA_CONFIG_FILE, opcional; no Google Cloud, um segredo montado como arquivo) e variáveis QA_*. Cada camada é validada sozinha; valor inválido impede o motor de subir.
+         */
+        "settings.schema": {
+            /**
+             * @description Quantos processos analisam ao mesmo tempo. `auto` = núcleos − 1, mínimo 1. Variável: QA_WORKERS.
+             * @default auto
+             */
+            workers: "auto" | number;
+            /**
+             * @description Teto de memória da análise, em MB; o motor reduz o paralelismo para caber nele. `auto` = metade da memória do computador. Variável: QA_MAX_MEMORY_MB.
+             * @default auto
+             */
+            max_memory_mb: "auto" | number;
+            /** @description Banco SQLite, miniaturas, cópias corrigidas e log. Padrão: `./data`. Variável: QA_DATA_DIR. */
+            data_dir?: string;
+            /** @description Onde vai o lote corrigido gravado em pasta (modo server). Padrão: `saida` dentro de `data_dir`. Variável: QA_OUTPUT_DIR. Vazio = o padrão calculado. */
+            output_dir?: string | null;
+            /** @description Arquivos temporários de correção. Padrão: `tmp` dentro de `data_dir`. Variável: QA_TEMP_DIR. Vazio = o padrão calculado. */
+            temp_dir?: string | null;
+            /**
+             * @description Pastas do servidor de onde se pode abrir lote (compartilhamento montado ou bucket do Cloud Storage montado). Vazio = abrir lote por pasta desligado (no web app nunca vale qualquer pasta). Variável: QA_ALLOWED_ROOTS (separadas por `;`).
+             * @default []
+             */
+            allowed_roots: string[];
+            /**
+             * @description Identificador da estação usada quando o arquivo não diz de qual digitalizadora veio. Variável: QA_DEFAULT_STATION.
+             * @default null
+             */
+            default_station: string | null;
+            /** @description Espera o lote ficar esse tempo sem nenhum arquivo mudar antes de analisar (a digitalizadora pode ainda estar gravando). Padrão: 0. Variável: QA_BATCH_SETTLE_SECONDS. */
+            batch_settle_seconds?: number;
+            /** @description Quanto tempo ficam guardados os lotes enviados, as miniaturas e as cópias corrigidas. Padrão: 1. Variáveis: QA_RETENTION_DAYS ou QA_RETENTION_HOURS. */
+            retention_days?: number;
+            /**
+             * @description Detalhe do log. Variável: QA_LOG_LEVEL.
+             * @default info
+             * @enum {unknown}
+             */
+            log_level: "debug" | "info" | "warning" | "error";
+            /** @description Pasta dos perfis YAML. Padrão: `profiles` ao lado do programa. Variável: QA_PROFILES_DIR. */
+            profiles_dir?: string;
+            /**
+             * @description Interface compilada para servir na mesma origem. Variável: QA_UI_DIR.
+             * @default null
+             */
+            ui_dir: string | null;
+            /**
+             * @description Lotes de demonstração, uma subpasta por lote. Variável: QA_DEMO_DIR.
+             * @default null
+             */
+            demo_dir: string | null;
+            /**
+             * @description Pasta dos modelos embarcados, com models.lock.json ao lado. Padrão: vazio (sem modelos); na imagem Docker, /app/models. Variável: QA_MODELS_DIR.
+             * @default null
+             */
+            models_dir: string | null;
+            /**
+             * @description Limite do envio de lote pelo navegador, em MB. Variável: QA_MAX_UPLOAD_MB.
+             * @default 2048
+             */
+            max_upload_mb: number;
+            /**
+             * @description Origens de interface publicada noutro endereço. Vazio = nenhuma (interface na mesma origem). Variável: QA_CORS_ORIGINS (separadas por vírgula).
+             * @default []
+             */
+            cors_origins: string[];
+            /**
+             * @description Token exigido em `Authorization: Bearer`. Vazio desliga a autenticação (só desenvolvimento e demonstração com dados sintéticos). Só por variável (no Google Cloud, do Secret Manager); nunca é devolvido pela API. Variável: QA_API_TOKEN.
+             * @default null
+             */
+            api_token: string | null;
+            /**
+             * @description Pasta compartilhada da rede onde cada instância do motor grava seus erros, para ver todas num lugar só. Vazio = só neste servidor. Variável: QA_DIAGNOSTICS_DIR.
+             * @default null
+             */
+            diagnostics_dir: string | null;
+            /**
+             * @description Pasta compartilhada da rede onde cada caixa concluída grava o relatório (JSON e PDF), lida pela tela de Gestão de qualquer instância, e onde ficam as travas das caixas em conferência (subpasta travas). Vazio = relatórios só na pasta de saída e trava só neste computador. Variável: QA_REPORTS_DIR.
+             * @default null
+             */
+            reports_dir: string | null;
+            /**
+             * @description Pasta onde o motor (modo server) grava, uma vez por dia e ao parar, uma cópia consistente do banco (decisões e auditoria), numa subpasta por instância, guardando as 14 mais recentes. Vazio = cópias em `backups` dentro de `data_dir`. Variável: QA_BACKUP_DIR.
+             * @default null
+             */
+            backup_dir: string | null;
+            /**
+             * @description Hash (scrypt) do token de administrador, gerado por `qa admin token`. No arquivo da máquina ou na variável QA_ADMIN_TOKEN_HASH (no Google Cloud, do Secret Manager). Vazio = área de administração desligada.
+             * @default null
+             */
+            admin_token_hash: string | null;
+            /** @description Só no arquivo da máquina: chaves que as camadas seguintes (arquivo do usuário, variáveis e argumentos) não podem mudar. */
+            locked?: {
+                /** @description Nomes das chaves travadas. */
+                keys?: ("workers" | "max_memory_mb" | "data_dir" | "output_dir" | "temp_dir" | "allowed_roots" | "default_station" | "batch_settle_seconds" | "retention_days" | "log_level" | "profiles_dir" | "ui_dir" | "demo_dir" | "models_dir" | "max_upload_mb" | "cors_origins" | "api_token" | "diagnostics_dir" | "reports_dir" | "backup_dir")[];
+            };
+        };
+        /**
+         * SettingsView
+         * @description Configuração do servidor como está valendo, com a origem de cada valor. O token nunca é devolvido.
+         */
+        "settings-view.schema": {
+            values: components["schemas"]["settings.schema"];
+            /** @description De qual camada veio cada valor. */
+            origins: {
+                [key: string]: "default" | "machine" | "user" | "env" | "args";
+            };
+            /** @description Chaves travadas pelo arquivo da máquina. */
+            locked: string[];
+            /** @description Chaves que a pessoa pode mudar pela tela (as travadas ficam de fora). */
+            editable: string[];
+            files: {
+                machine?: string | null;
+                user?: string | null;
+            };
+            /** @description Verdadeiro quando há mudança salva que só vale quando o motor reinicia. */
+            restart_required: boolean;
+        };
+        /**
+         * SettingsUpdate
+         * @description Mudanças na configuração do usuário. Cada chave é validada contra settings.schema.json antes de gravar.
+         */
+        "settings-update.schema": {
+            /** @description Chaves a definir. */
+            changes?: {
+                [key: string]: unknown;
+            };
+            /** @description Chaves que voltam a herdar da máquina ou do padrão. */
+            reset?: string[];
+        };
+        /**
+         * ClientError
+         * @description Erro da interface (tela quebrada, erro de JavaScript, promessa rejeitada sem tratamento). Nunca leva imagem nem texto de documento.
+         */
+        "client-error.schema": {
+            kind?: string;
+            message: string;
+            stack?: string;
+            /** @description Rota da tela, sem dados (ex.: #/batches/:id/review). */
+            screen?: string;
+            batch_id?: string | null;
+            page_id?: string | null;
+        };
+        /**
+         * DiagnosticGroup
+         * @description Erros iguais (mesma assinatura: tipo, local no código e mensagem sem números variáveis).
+         */
+        "diagnostic-group.schema": {
+            signature: string;
+            kind: string;
+            message: string;
+            location: string;
+            /** @enum {unknown} */
+            severity: "critical" | "error" | "warning";
+            /** @enum {unknown} */
+            origin: "engine" | "worker" | "startup" | "client";
+            count: number;
+            machines: string[];
+            versions: string[];
+            first_at: string;
+            last_at: string;
+            /** @enum {unknown} */
+            status: "open" | "resolved";
+            resolved_by: string | null;
+        };
+        /**
+         * Diagnostics
+         * @description Tela de Diagnóstico: cartões, erros por dia e grupos.
+         */
+        "diagnostics.schema": {
+            summary: {
+                last_24h: number;
+                last_7d: number;
+                machines: number;
+                open: number;
+                per_day: {
+                    day: string;
+                    critical: number;
+                    error: number;
+                    warning: number;
+                }[];
+            };
+            groups: components["schemas"]["diagnostic-group.schema"][];
+            filters: {
+                versions: string[];
+                machines: string[];
+            };
+        };
+        /**
+         * DiagnosticDetail
+         * @description Um grupo de erros com a pilha e a linha do tempo das ocorrências (as 200 mais recentes).
+         */
+        "diagnostic-detail.schema": {
+            group: components["schemas"]["diagnostic-group.schema"];
+            occurrences: {
+                id: string | null;
+                signature: string | null;
+                at: string | null;
+                version: string | null;
+                machine: string | null;
+                os: string | null;
+                user?: string | null;
+                severity: string | null;
+                origin: string | null;
+                kind: string | null;
+                location: string | null;
+                message: string | null;
+                stack: string | null;
+                where?: string | null;
+                batch_id?: string | null;
+                page_id?: string | null;
+            }[];
         };
         /** BatchSummary */
         "batch-summary.schema": {
@@ -539,6 +1242,27 @@ export interface components {
             created_at: string;
             error?: string;
             summary?: components["schemas"]["batch-summary.schema"];
+            /**
+             * @description Como o lote entrou: enviado pelo navegador, lote de demonstração do servidor ou pasta lida no lugar.
+             * @enum {unknown}
+             */
+            source?: "upload" | "demo" | "local";
+            /**
+             * @description Etapa enquanto o lote está na fila ou em análise: esperando a pasta parar de mudar, tirando o retrato dos arquivos ou analisando.
+             * @enum {unknown}
+             */
+            stage?: "settling" | "snapshot" | "analyzing" | null;
+            /** @description Liberação por processo, durante a análise: processos prontos para conferir e os que faltam, na ordem do lote (o primeiro dos que faltam está em análise). */
+            documents?: {
+                ready: {
+                    id: string;
+                    name: string;
+                }[];
+                pending: {
+                    id: string;
+                    name: string;
+                }[];
+            };
         };
         /**
          * DemoBatch
@@ -553,6 +1277,75 @@ export interface components {
         "demo-batch-request.schema": {
             /** @default demo */
             profile_id: string;
+        };
+        /**
+         * LocalBatchRequest
+         * @description Abrir um lote numa pasta do servidor (compartilhamento montado ou bucket do Cloud Storage montado), lido no lugar e só para leitura.
+         */
+        "local-batch-request.schema": {
+            /** @description Pasta do lote no servidor, dentro de allowed_roots (/mnt/lotes/0412). */
+            path: string;
+            /** @description Perfil usado na análise. Padrão: sos-piloto, se existir; senão demo. */
+            profile_id?: string;
+            /** @description Estação das páginas cujo arquivo não identifica a digitalizadora. Padrão: a estação padrão do servidor (default_station). */
+            station_id?: string;
+            /** @description Nome do lote. Padrão: nome da pasta. */
+            name?: string;
+            /**
+             * @description Assumir as caixas cuja trava foi abandonada (sem renovação há mais de dez minutos). Fica registrado quem assumiu. Trava viva nunca é assumida.
+             * @default false
+             */
+            take_over: boolean;
+            /** @description Quem abre o lote; a trava de cada caixa fica no nome dele. Padrão: "conferente". */
+            reviewer?: string;
+        };
+        /**
+         * BoxLock
+         * @description Trava de uma caixa: quem está conferindo, em qual máquina e desde quando. Renovada a cada minuto enquanto a caixa está aberta; sem renovação há mais de dez minutos, é abandonada e pode ser assumida.
+         */
+        "box-lock.schema": {
+            /** @description Caixa: a primeira pasta do lote (ou o lote, sem pastas). */
+            box: string;
+            /** @description Conferente que abriu o lote (nome digitado na entrada). */
+            reviewer: string;
+            /** @description Instância do motor (QA_INSTANCE_NAME, a revisão do Cloud Run ou o nome do servidor). */
+            machine: string;
+            /**
+             * Format: date-time
+             * @description Quando a caixa foi aberta.
+             */
+            since: string;
+            /**
+             * Format: date-time
+             * @description Última renovação.
+             */
+            renewed_at: string;
+            /** @description Sem renovação há mais de dez minutos (o motor parou ou caiu). */
+            abandoned: boolean;
+            /** @description Frase pronta para a tela, com nome, máquina e horário. */
+            message: string;
+            /** @description Trava abandonada que esta assumiu. */
+            taken_over_from?: {
+                reviewer: string;
+                machine: string;
+                /** Format: date-time */
+                since: string;
+                /** Format: date-time */
+                renewed_at: string;
+            };
+        };
+        /**
+         * BoxLocked
+         * @description Problema (RFC 9457) de POST /local-batches quando alguma caixa do lote está em conferência noutra máquina ou por outra pessoa.
+         */
+        "box-locked.schema": {
+            title: string;
+            /** @constant */
+            status: 409;
+            detail: string;
+            locks: components["schemas"]["box-lock.schema"][];
+            /** @description Todas as travas estão abandonadas: abrir de novo com take_over assume a caixa (fica registrado). Trava viva nunca é assumida. */
+            can_take_over: boolean;
         };
         /** Batch */
         "batch.schema": {
@@ -577,6 +1370,15 @@ export interface components {
             state: "green" | "yellow" | "red";
             /** @description Vazio quando não há reordenação proposta. */
             proposed_order: string[];
+            /** @description Ordem escolhida pelo revisor na tela de Sequência; vale sobre proposed_order no lote corrigido. Ausente quando o revisor não reordenou. */
+            manual_order?: {
+                page_ids: string[];
+                reviewer: string;
+                /** Format: date-time */
+                decided_at: string;
+            };
+            /** @description Achados novos da passada final num processo que já tinha decisões (ex.: duplicata de um processo que chegou depois). O processo volta para a fila marcado como "reavaliar" com só esses achados para decidir; as decisões já tomadas são mantidas. */
+            reevaluate?: string[];
         };
         /** PageNumbering */
         "numbering.schema": {
@@ -587,6 +1389,21 @@ export interface components {
             confidence: number;
             /** @description Números riscados (numeração anterior). */
             previous: string[];
+            /**
+             * @description De onde vieram as marcas: lidas da imagem ou do numbering.json do lote.
+             * @enum {unknown}
+             */
+            source?: "image" | "sidecar";
+            /** @description Marcas encontradas na página como foram lidas (até três leituras cada e se está riscada). A numeração digitada não entra aqui. */
+            marks?: {
+                readings: {
+                    text: string;
+                    confidence: number;
+                }[];
+                struck: boolean;
+            }[];
+            /** @description Numeração digitada pelo revisor na tela de Sequência; vale sobre as marcas na resolução. */
+            typed?: string;
         };
         /** Page */
         "page.schema": {
@@ -595,6 +1412,7 @@ export interface components {
             /** Format: uuid */
             document_id: string;
             index: number;
+            /** @description Arquivo da página, relativo à pasta do lote. Folha inserida depois (área de complementos do lote, nunca a pasta original) começa com ":complemento:/". */
             source_file: string;
             page_in_file: number;
             width_px: number;
@@ -606,6 +1424,8 @@ export interface components {
             loaded: boolean;
             station: string | null;
             numbering?: components["schemas"]["numbering.schema"];
+            /** @description Identificador da estação no perfil, quando a página foi ligada a uma (pelo arquivo ou pela estação padrão). Define os ajustes de regra aplicados à página. */
+            station_id?: string | null;
         };
         /**
          * Region
@@ -709,6 +1529,12 @@ export interface components {
             note?: string;
         };
         /**
+         * RuleId
+         * @description Identificador de uma regra registrada.
+         * @enum {unknown}
+         */
+        "rule-id.schema": "corrupted_file" | "low_resolution" | "blank_page" | "orientation" | "black_borders" | "blur" | "skew" | "exposure" | "duplicate_page" | "missing_page" | "out_of_order" | "numbering_review" | "completeness_unverifiable";
+        /**
          * BulkCorrection
          * @description Operação de correção em lote: progresso real, resultado e desfazer.
          */
@@ -722,6 +1548,19 @@ export interface components {
                 kind: "batch" | "document";
                 id: string;
             };
+            /** @description Regra filtrada, quando houver. */
+            rule?: components["schemas"]["rule-id.schema"];
+            /**
+             * @description Decisão aplicada em lote (Decidir semelhantes); ausente = corrigir o automático.
+             * @enum {unknown}
+             */
+            action?: "approve" | "reject" | "source_defect";
+            /** @description Ressalva gravada em cada decisão da operação. */
+            note?: string;
+            /** @description Página faltando entrou na decisão (o revisor confirmou a lista). */
+            include_missing?: boolean;
+            /** @description Rodou com a caixa ainda em análise: só os processos já prontos entraram. */
+            partial?: boolean;
             /** @enum {unknown} */
             status: "queued" | "running" | "applied" | "saved" | "undone" | "failed";
             progress: {
@@ -782,7 +1621,7 @@ export interface components {
         };
         /**
          * BulkCorrectionRequest
-         * @description Pedido de "Corrigir tudo" para um documento ou para o lote inteiro.
+         * @description Pedido de operação em lote: "Corrigir pasta" (scope document), "Corrigir tudo" (scope batch), "Decidir semelhantes" (action com rule) ou "Aprovar tudo como defeito de origem" (action sem rule, ADR-0031). Com a caixa em análise, vale para os processos já prontos (ADR-0024).
          */
         "bulk-correction-request.schema": {
             /** @enum {unknown} */
@@ -790,7 +1629,18 @@ export interface components {
             /** Format: uuid */
             document_id?: string;
             reviewer: string;
-        };
+            /** @description Só as sinalizações desta regra. Com action e sem rule, a decisão vale para todas as regras. Página faltando (missing_page) só entra com include_missing. */
+            rule?: components["schemas"]["rule-id.schema"];
+            /**
+             * @description A mesma decisão em todas as sinalizações pendentes do escopo, da regra ou de todas (approve = falso positivo, reject = retrabalho, source_defect = defeito de origem). Sem ela, corrige só o que é automático e seguro.
+             * @enum {unknown}
+             */
+            action?: "approve" | "reject" | "source_defect";
+            /** @description Ressalva do revisor, gravada em cada decisão. Só com action. */
+            note?: string;
+            /** @description Página faltando também entra na decisão. Só com action; a interface só manda depois de o revisor confirmar a lista de pastas e folhas. */
+            include_missing?: boolean;
+        } & (unknown & unknown & unknown);
         /**
          * CorrectedPage
          * @description Uma página do lote final: de onde vem, para onde vai e o que mudou.
@@ -878,16 +1728,25 @@ export interface components {
         /** CorrectedBatchRequest */
         "corrected-batch-request.schema": {
             reviewer: string;
+            /**
+             * @description `zip`: arquivo para baixar. `folder`: pasta em `output_dir`, gravada num temporário e renomeada só no fim.
+             * @default zip
+             * @enum {unknown}
+             */
+            destination: "zip" | "folder";
         };
         /**
          * CorrectedBatch
          * @description Resultado de "Salvar correções".
          */
         "corrected-batch.schema": {
-            /** @constant */
-            file: "lote-corrigido.zip";
-            download: string;
+            /** @description Nome do arquivo .zip ou da pasta gerada. */
+            file: string;
+            /** @description Rota para baixar o .zip; vazio quando o destino é pasta. */
+            download: string | null;
+            /** @description Tamanho do .zip, ou a soma dos arquivos da pasta. */
             size_bytes: number;
+            /** @description SHA-256 do .zip, ou do manifest.json quando o destino é pasta. */
             sha256: string;
             /** Format: date-time */
             generated_at: string;
@@ -901,12 +1760,263 @@ export interface components {
             };
             pending_critical: number;
             saved_operations: string[];
+            /** @enum {unknown} */
+            destination?: "zip" | "folder";
+            /** @description Caminho da pasta gerada, quando o destino é pasta. */
+            folder?: string | null;
+        };
+        /**
+         * BoxLocks
+         * @description Travas das caixas de um lote aberto por pasta neste servidor.
+         */
+        "box-locks.schema": {
+            /** @description Há trava por caixa para este lote (modo server com allowed_roots e lote por pasta). */
+            enabled: boolean;
+            /** @description Há pasta compartilhada de relatórios (reports_dir). Sem ela, a trava vale só neste servidor. */
+            shared_configured: boolean;
+            boxes: {
+                box: string;
+                /**
+                 * @description held: travada por este lote; lost: outra máquina assumiu; released: caixa concluída.
+                 * @enum {unknown}
+                 */
+                state: "held" | "lost" | "released";
+                /**
+                 * @description shared: na pasta compartilhada, vale para todas as máquinas; local: só neste servidor (sem pasta compartilhada, ou com ela fora do ar).
+                 * @enum {unknown}
+                 */
+                scope: "shared" | "local";
+                /** Format: date-time */
+                acquired_at: string;
+                /** Format: date-time */
+                ended_at?: string;
+                /** @description Quem assumiu a caixa (estado lost). */
+                holder?: components["schemas"]["box-lock.schema"];
+            }[];
+            events: {
+                /** Format: date-time */
+                at: string;
+                /**
+                 * @description acquired: caixa travada; taken_over: trava abandonada assumida; released: caixa concluída (ou lote apagado); lost: outra máquina assumiu a caixa.
+                 * @enum {unknown}
+                 */
+                kind: "acquired" | "taken_over" | "released" | "lost";
+                box: string;
+                who: string;
+                machine: string;
+                /** @enum {unknown} */
+                scope: "shared" | "local";
+                /** @description taken_over: a trava assumida; lost: a de quem assumiu. */
+                previous?: {
+                    reviewer: string;
+                    machine: string;
+                    since: string;
+                    renewed_at: string;
+                };
+            }[];
+        };
+        /**
+         * BoxReport
+         * @description Relatório por caixa: o que falta, o que está ilegível e os defeitos de imagem tipificados de cada processo. Gravado na pasta de saída e em reports_dir; alimenta a tela de Gestão.
+         */
+        "box-report.schema": {
+            /** @constant */
+            schema_version: "1";
+            /** @description Número da caixa: a primeira pasta do lote. */
+            box: string;
+            batch_id: string;
+            batch_name: string;
+            /** @description Sai uma versão nova quando uma pendência muda; as anteriores ficam guardadas. */
+            version: number;
+            /**
+             * @description Sem pendência, com pendência ou pendência resolvida (a versão anterior tinha pendência).
+             * @enum {unknown}
+             */
+            state: "clean" | "pending" | "resolved";
+            /** @description Conferente (nome digitado na entrada). */
+            reviewer: string;
+            /** Format: date-time */
+            concluded_at: string;
+            machine: string;
+            program_version: string;
+            processes: {
+                document_id: string;
+                /** @description Número do processo: a última pasta do documento. */
+                number: string;
+                pages: number;
+                /** @description Folhas faltando confirmadas (retrabalho ou defeito de origem). */
+                missing: {
+                    count: number;
+                    folios: string[];
+                };
+                /** @description Páginas ilegíveis de fato (arquivo corrompido), confirmadas como retrabalho ou defeito de origem. Relatórios gravados antes do ADR-0030 contavam aqui também desfoque, exposição e resolução baixa. */
+                illegible: {
+                    count: number;
+                    pages: {
+                        /** @description Número da folha, quando foi lido ou digitado. */
+                        folio: string | null;
+                        position: number;
+                        file: string;
+                    }[];
+                };
+                /** @description Defeitos de imagem tipificados (ADR-0030), confirmados como retrabalho ou defeito de origem: a página se lê, mas tem o defeito. Ausente nos relatórios anteriores. */
+                defects?: {
+                    /** @enum {unknown} */
+                    rule: "blur" | "exposure" | "low_resolution";
+                    /** @description Como sai no PDF, por exemplo "Páginas desfocadas". */
+                    label: string;
+                    count: number;
+                    pages: {
+                        /** @description Número da folha, quando foi lido ou digitado. */
+                        folio: string | null;
+                        position: number;
+                        file: string;
+                    }[];
+                }[];
+                /** @description Nenhuma pendência. */
+                clean: boolean;
+            }[];
+            totals: {
+                processes: number;
+                pages: number;
+                missing: number;
+                illegible: number;
+                /** @description Soma dos defeitos tipificados (uma página conta uma vez em cada tipo). Ausente nos relatórios anteriores. */
+                defects?: number;
+            };
+        };
+        /**
+         * Management
+         * @description Tela de Gestão: relatórios por caixa de todas as máquinas (reports_dir), por conferente, caixa e processo, no período. Sem tempo por caixa nem ranking.
+         */
+        "management.schema": {
+            period: {
+                since: string | null;
+                until: string | null;
+            };
+            totals: {
+                boxes: number;
+                boxes_pending: number;
+                processes: number;
+                pages: number;
+            };
+            reviewers: {
+                reviewer: string;
+                boxes: number;
+                pages: number;
+                items: {
+                    box: string;
+                    batch_name: string;
+                    machine: string;
+                    version: number;
+                    versions: number;
+                    /** @enum {unknown} */
+                    state: "clean" | "pending" | "resolved";
+                    /** @description Conclusão da caixa (primeira versão). */
+                    concluded_at: string;
+                    /** @description Versão mostrada (a mais nova até o fim do período). */
+                    updated_at: string;
+                    /** @description Referência para abrir o relatório (GET /management/report.pdf?ref=...). */
+                    ref: string;
+                    totals: {
+                        processes: number;
+                        pages: number;
+                        missing: number;
+                        illegible: number;
+                    };
+                    processes: {
+                        number: string;
+                        pages: number;
+                        clean: boolean;
+                        missing: number;
+                        illegible: number;
+                    }[];
+                }[];
+            }[];
+            /** @description Versão do programa em cada máquina, pelos relatórios e pelo registro de abertura em maquinas/ da pasta compartilhada. */
+            machines: {
+                machine: string;
+                /** @description Versão instalada: a da abertura mais recente do programa, ou a do último relatório. */
+                program_version: string;
+                /** @description Último relatório por caixa da máquina (vazio = nenhum ainda). */
+                last_report_at: string;
+                /**
+                 * Format: date-time
+                 * @description Última vez que o programa foi aberto nessa máquina (renovado a cada hora enquanto aberto).
+                 */
+                last_seen_at?: string;
+                /** @description A versão é anterior à mais nova vista entre as máquinas. */
+                outdated: boolean;
+            }[];
+            source: {
+                /** @description Verdadeiro quando os relatórios vieram de reports_dir; falso = só deste computador. */
+                shared: boolean;
+                reports: number;
+                skipped: number;
+            };
+        };
+        /**
+         * RotationRequest
+         * @description Rotação escolhida pelo revisor: giro horário total da página na cópia. 0 = não girar.
+         */
+        "rotation-request.schema": {
+            /** @enum {unknown} */
+            angle_deg: 0 | 90 | 180 | 270;
+            reviewer: string;
         };
         /** NumberingUpdate */
         "numbering-update.schema": {
             /** @description Numeração correta digitada pelo revisor (tecla N). */
             value: string;
             reviewer: string;
+        };
+        /**
+         * DocumentNumberingUpdate
+         * @description Numeração digitada e ordem escolhida pelo revisor num documento (tela de Sequência). O que não vier fica como está.
+         */
+        "document-numbering-update.schema": {
+            reviewer: string;
+            /** @description Por página: a numeração correta, ou null para desfazer a digitada. */
+            values?: {
+                [key: string]: string | null;
+            };
+            /** @description Todas as páginas do documento na ordem escolhida; null desfaz a ordem manual. */
+            order?: string[] | null;
+        };
+        /**
+         * DocumentNumbering
+         * @description Documento depois de uma mudança na numeração ou na ordem: estado, ordem e lacunas recalculados.
+         */
+        "document-numbering.schema": {
+            document: components["schemas"]["document.schema"];
+            /** @description Numeração resolvida de cada página do documento. */
+            pages: {
+                [key: string]: components["schemas"]["numbering.schema"];
+            };
+            /** @description Sinalizações de sequência do documento (lacunas, fora de ordem, numeração para revisar). */
+            findings: components["schemas"]["finding.schema"][];
+            summary: components["schemas"]["batch-summary.schema"];
+        };
+        /**
+         * PageInsertResult
+         * @description Processo depois de inserir uma folha que apareceu depois: a folha nova, onde entrou, onde o número lido sugeria e a sequência resolvida de novo.
+         */
+        "page-insert-result.schema": {
+            document: components["schemas"]["document.schema"];
+            /** @description Numeração resolvida de cada página do documento. */
+            pages: {
+                [key: string]: components["schemas"]["numbering.schema"];
+            };
+            /** @description Sinalizações de sequência do documento (lacunas, fora de ordem, numeração para revisar). */
+            findings: components["schemas"]["finding.schema"][];
+            summary: components["schemas"]["batch-summary.schema"];
+            page_id: string;
+            /** @description Posição em que a folha entrou no processo. */
+            position: number;
+            /** @description Posição sugerida pelo número lido (depois da maior folha menor que ele; sem número, o fim). */
+            suggested_position: number;
+            /** @description Número lido na folha, se houver. */
+            folio_read: string | null;
         };
         /** MetadataUpdate */
         "metadata-update.schema": {
@@ -915,45 +2025,193 @@ export interface components {
             reviewer: string;
         };
         /**
+         * StationOverride
+         * @description O que a estação muda numa regra.
+         */
+        "station-override.schema": {
+            /** @description Liga ou desliga a regra só para as páginas desta estação. */
+            enabled?: boolean;
+            /** @description Parâmetros que esta estação sobrescreve; os nomes são os do manifesto da regra. */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * Profile
          * @description Perfil do cliente: limiares e regras são configuração, não código.
          */
         "profile.schema": {
+            /** @description Identificador do perfil; é o nome do arquivo em `profiles/`. */
             id: string;
+            /** @description Nome mostrado na interface. */
             name: string;
             /** @description Pessoa jurídica responsável pela digitalização. */
             organization: string;
+            /** @description Resolução exigida. */
             resolution?: {
+                /** @description Resolução mínima em dpi (300 no Anexo I do Decreto 10.278/2020). */
                 min_dpi?: number;
             };
+            /** @description Limites do veredito do lote. */
             verdict?: {
+                /** @description Fração máxima de documentos amarelos para aprovar sem ressalvas. */
                 max_yellow_ratio?: number;
+                /** @description Fração dos documentos verdes sorteada para revisão humana. */
                 green_sample_ratio?: number;
             };
+            /** @description Numeração de folhas. */
             numbering?: {
+                /** @description Liga a conferência de sequência pela numeração. */
                 enabled?: boolean;
-                /** @enum {unknown} */
+                /**
+                 * @description `simple`: cada imagem tem um número. `recto_verso`: frente e verso (12, 12v), com o verso normalmente sem marca.
+                 * @enum {unknown}
+                 */
                 mode?: "simple" | "recto_verso";
+                /** @description Abaixo disso a leitura não conta. */
                 min_confidence?: number;
+                /** @description A partir disso a leitura é confiável: ancora lacunas e a ordem proposta. */
                 high_confidence?: number;
+                /** @description Confiança alta das leituras do leitor de imagem; substitui high_confidence quando a numeração vem da imagem (a escala de cada leitor é diferente). Ausente: vale high_confidence. */
+                image_high_confidence?: number;
+                /** @description Padrão 50. Lacuna maior que isto (ou maior que o próprio documento, a partir de min_implausible_gap folhas) é leitura de numeração duvidosa e vai para revisão, não vira folha faltando. */
+                max_gap_sheets?: number;
+                /** @description Padrão 10. Lacuna maior que o próprio documento só é tratada como leitura duvidosa a partir deste número de folhas (documento curto com algumas folhas faltando continua sendo folha faltando). */
+                min_implausible_gap?: number;
+                /** @description Documento cuja numeração começa depois desta folha vai para revisão (continuação de outro volume ou leitura errada). Ausente ou nulo: desligado; ligue quando todo documento da operação começa perto de fls. 1. */
+                max_first_folio?: number | null;
+                /** @description Onde procurar o número na página já orientada, em frações [x0, y0, x1, y1], testadas em ordem. Padrão: canto superior direito [0.60, 0.00, 1.00, 0.18]. */
+                regions?: number[][];
+                /** @description Nota de riscado a partir da qual o escrito é tratado como numeração anterior. Padrão 0,6. */
+                struck_threshold?: number;
+                /**
+                 * @description Reconhecedor do número escrito. Padrão: ppocrv5-mobile-rec (escolhido pelo bench).
+                 * @enum {unknown}
+                 */
+                recognizer?: "ppocrv5-mobile-rec" | "trocr-small-handwritten";
+                /** @description Altura mínima de um escrito, em milímetros (texto impresso menor que isso não é lido). Padrão 3. */
+                min_height_mm?: number;
+                /** @description Trocas de dígito que a letra de mão provoca. Para cada dígito da leitura mais confiável que está na tabela, entra a alternativa trocada (um dígito por vez), com a confiança multiplicada pelo peso; o resolvedor decide pela sequência e a alternativa escolhida vai para o revisor. Padrão: 1↔7, 2↔9, 0↔9, 3↔5, 7↔9 e 0↔6, peso 0,5. */
+                confusions?: {
+                    /** @description Dígito lido pelo reconhecedor. */
+                    read: string;
+                    /** @description Dígito que pode ser o certo. */
+                    alternative: string;
+                    /** @description Confiança da alternativa relativa à leitura de onde ela saiu. */
+                    weight: number;
+                }[];
+                /** @description Ler a numeração da imagem quando o lote não tem numbering.json. Padrão: sim (exige os modelos). */
+                read_from_image?: boolean;
             };
             /** @description Campos: {batch}, {document}, {seq}. */
             identifier_pattern?: string;
+            /** @description Estações de digitalização. Uma página é ligada à estação pelo equipamento gravado no arquivo ou pela pasta. */
             stations?: {
+                /** @description Identificador da estação, único no perfil. Necessário para ser a estação padrão de um computador. */
+                id?: string;
+                /** @description Onde a estação fica; aparece no relatório e na ordem de retrabalho. */
                 location: string;
+                /** @description Fabricante gravado no arquivo (tag Make). */
                 make?: string;
+                /** @description Modelo gravado no arquivo (tag Model). */
                 model?: string;
+                /** @description Número de série gravado no arquivo. */
                 serial?: string;
+                /** @description Pasta do lote que pertence a esta estação. */
                 folder?: string;
+                /** @description Ajustes desta estação por regra. Ordem de aplicação: padrão do manifesto, depois `detectors` do perfil, depois isto. */
+                overrides?: {
+                    [key: string]: components["schemas"]["station-override.schema"];
+                };
             }[];
+            /** @description Configuração por regra. Regra ausente fica ligada com os padrões do manifesto. */
             detectors?: {
                 [key: string]: {
+                    /** @description Liga ou desliga a regra. */
                     enabled?: boolean;
-                    /** @enum {unknown} */
+                    /**
+                     * @description Fixa a severidade das sinalizações desta regra.
+                     * @enum {unknown}
+                     */
                     severity?: "critical" | "high" | "medium" | "low";
-                    params?: Record<string, never>;
+                    /** @description Parâmetros que o perfil sobrescreve; os nomes são os do manifesto da regra. */
+                    params?: {
+                        [key: string]: unknown;
+                    };
                 };
             };
+            /** @description Coleta do beta (docs/especificacoes/coleta-do-beta.md). Depende do aval de quem cuida de LGPD. */
+            feedback?: {
+                /**
+                 * @description Guardar as confirmações do garantidor como exemplos rotulados (só nesta máquina).
+                 * @default false
+                 */
+                enabled: boolean;
+                /**
+                 * @description Dias até um exemplo ser apagado.
+                 * @default 180
+                 */
+                retention_days: number;
+            };
+            /** @description Metadados do Decreto 10.278/2020 no lote corrigido (docs/especificacoes/metadata.md). As tags técnicas do original, a marca da correção nas tags de software e data e hashes.sha256 vão sempre; aqui se escolhe onde vão os campos do Decreto. */
+            delivery_metadata?: {
+                /**
+                 * @description Gravar os campos do Decreto num XMP dentro de cada TIFF entregue.
+                 * @default true
+                 */
+                embed_xmp: boolean;
+                /**
+                 * @description Gravar metadados/<processo>.json com o valor e a origem de cada campo e o SHA-256 de cada arquivo.
+                 * @default true
+                 */
+                document_file: boolean;
+            };
+        };
+        /**
+         * ProfileRules
+         * @description Cada regra de um perfil como fica para uma estação: valor, de onde veio (manifesto, perfil ou estação) e o padrão.
+         */
+        "profile-rules.schema": {
+            rule: string;
+            enabled: boolean;
+            /** @enum {unknown} */
+            enabled_source: "manifest" | "profile" | "station";
+            params: {
+                name: string;
+                value: unknown;
+                /** @enum {unknown} */
+                source: "manifest" | "profile" | "station";
+                default: unknown;
+                /** @enum {unknown} */
+                type?: "number" | "integer" | "boolean";
+                minimum?: number;
+                maximum?: number;
+                description?: string;
+            }[];
+        }[];
+        /**
+         * ConfigChange
+         * @description Uma mudança de configuração: quem mudou, quando, o valor anterior e o novo.
+         */
+        "config-change.schema": {
+            id: number;
+            /** Format: date-time */
+            at: string;
+            /** @description "administrador" (com o token de administrador) ou "demonstração" no modo cloud. */
+            who: string;
+            /**
+             * @description Configuração do servidor ou perfil (ajustes das digitalizadoras, regras, numeração).
+             * @enum {unknown}
+             */
+            scope: "settings" | "profile";
+            /** @description Perfil (id) ou camada de configuração (user). */
+            target: string;
+            /** @description Caminho com pontos, ex.: stations.cg-e3.overrides.black_borders.params.dark_level. */
+            key: string;
+            /** @description Valor anterior (null = não existia). */
+            before: unknown;
+            /** @description Valor novo (null = removido). */
+            after: unknown;
         };
     };
     responses: {
@@ -1004,6 +2262,190 @@ export interface operations {
                     "application/json": components["schemas"]["health.schema"];
                 };
             };
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configuração efetiva */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["settings-view.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    putSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["settings-update.schema"];
+            };
+        };
+        responses: {
+            /** @description Configuração depois da mudança */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["settings-view.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    reportClientError: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["client-error.schema"];
+            };
+        };
+        responses: {
+            /** @description Registrado */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listDiagnostics: {
+        parameters: {
+            query?: {
+                version?: string;
+                machine?: string;
+                severity?: "critical" | "error" | "warning";
+                origin?: "engine" | "worker" | "startup" | "client";
+                status?: "open" | "resolved";
+            };
+            header: {
+                "X-Admin-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diagnóstico */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["diagnostics.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
+    exportDiagnostics: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Admin-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pacote */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
+    getDiagnostic: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Admin-Token": string;
+            };
+            path: {
+                signature: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grupo e ocorrências */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["diagnostic-detail.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
+    resolveDiagnostic: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Admin-Token": string;
+            };
+            path: {
+                signature: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grupo resolvido */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["diagnostic-detail.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
         };
     };
     listBatches: {
@@ -1116,6 +2558,43 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Problem"];
+        };
+    };
+    openLocalBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["local-batch-request.schema"];
+            };
+        };
+        responses: {
+            /** @description Lote na fila */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["batch-status.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            /** @description Caixa em conferência noutra máquina ou por outra pessoa */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["box-locked.schema"];
+                };
+            };
+            422: components["responses"]["Problem"];
         };
     };
     getBatch: {
@@ -1472,6 +2951,223 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
+    getNumberingCrop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PNG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    getBoxLocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Travas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["box-locks.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listBoxReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versões, da mais antiga para a mais nova, por caixa */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        report: components["schemas"]["box-report.schema"];
+                    }[];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    generateBoxReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reviewer: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Versões geradas agora (vazio se nada mudou ou nenhuma caixa está concluída) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        report: components["schemas"]["box-report.schema"];
+                    }[];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getManagement: {
+        parameters: {
+            query?: {
+                /** @description Início do período (inclusive), ISO 8601 */
+                since?: string;
+                /** @description Fim do período (exclusive), ISO 8601 */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visão da Gestão */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["management.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getManagementReportPdf: {
+        parameters: {
+            query: {
+                /** @description O `ref` do item na resposta de /management */
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    getBoxReportPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    setPageRotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["rotation-request.schema"];
+            };
+        };
+        responses: {
+            /** @description Sinalização decidida e painel do lote */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        finding: components["schemas"]["finding.schema"];
+                        summary: components["schemas"]["batch-summary.schema"];
+                        applied?: Record<string, never>;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
     putPageNumbering: {
         parameters: {
             query?: never;
@@ -1504,6 +3200,104 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    putDocumentNumbering: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["document-numbering-update.schema"];
+            };
+        };
+        responses: {
+            /** @description Documento depois da mudança */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["document-numbering.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    insertDocumentPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                    reviewer: string;
+                    /** @description Posição no processo (1 = antes da primeira); sem ela, a sugerida pelo número */
+                    position?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Processo com a folha nova */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["page-insert-result.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    removeDocumentPage: {
+        parameters: {
+            query?: {
+                reviewer?: string;
+            };
+            header?: never;
+            path: {
+                batch_id: components["parameters"]["BatchId"];
+                document_id: string;
+                page_id: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Processo sem a folha */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["document-numbering.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getDocumentMetadata: {
@@ -1634,6 +3428,33 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    getProfileRules: {
+        parameters: {
+            query?: {
+                /** @description Estação; ausente = o perfil inteiro. */
+                station_id?: string;
+            };
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Regras efetivas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["profile-rules.schema"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
     getProfile: {
         parameters: {
             query?: never;
@@ -1661,7 +3482,9 @@ export interface operations {
     putProfile: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Admin-Token"?: string;
+            };
             path: {
                 profile_id: string;
             };
@@ -1683,7 +3506,32 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
+    getConfigHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mudanças */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["config-change.schema"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
 }

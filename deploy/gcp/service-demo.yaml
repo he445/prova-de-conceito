@@ -1,0 +1,54 @@
+# Cloud Run: demonstração (QA_MODE=cloud). Só documentos sintéticos ou públicos, dados
+# na memória da instância e apagados em 24 h. Troque PROJETO e, se quiser, a região.
+#   gcloud run services replace deploy/gcp/service-demo.yaml --region southamerica-east1
+#   gcloud run services add-iam-policy-binding qa-demo --region southamerica-east1 \
+#     --member=allUsers --role=roles/run.invoker     # só se a demonstração for pública
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: qa-demo
+  labels:
+    app: qa-digitalizacao
+spec:
+  template:
+    metadata:
+      annotations:
+        # Uma instância: o banco é SQLite na pasta de dados da instância (ADR-0033).
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "1"
+        # A análise continua depois da resposta 202: a CPU não pode ser cortada entre pedidos.
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 40
+      timeoutSeconds: 900
+      containers:
+        - image: southamerica-east1-docker.pkg.dev/PROJETO/qa/qa-digitalizacao:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: QA_MODE
+              value: cloud
+            - name: QA_DATA_DIR
+              value: /data
+            - name: QA_RETENTION_HOURS
+              value: "24"
+            - name: QA_MAX_UPLOAD_MB
+              value: "30"   # o Cloud Run limita o corpo do pedido HTTP/1 a 32 MiB
+          resources:
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          startupProbe:
+            httpGet:
+              path: /health
+            periodSeconds: 5
+            failureThreshold: 24
+          volumeMounts:
+            - name: dados
+              mountPath: /data
+      volumes:
+        - name: dados
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi

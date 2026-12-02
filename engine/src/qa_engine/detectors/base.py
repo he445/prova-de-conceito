@@ -1,7 +1,7 @@
 """Tipos comuns aos detectores de página.
 
 Um detector de página tem duas fases, para permitir comparar cada página com a
-mediana do próprio lote (seção 5 do ADD):
+mediana do próprio lote (``docs/especificacoes/index.md``):
 
 1. ``measure``: calcula as medidas de uma página, isoladamente.
 2. ``evaluate``: compara as medidas com a linha de base do lote e decide se
@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from qa_engine.domain.model import ColorMode, Correction, Region, Severity
+from qa_engine.ports import OrientationPrediction
 
 ANALYSIS_DPI = 150.0
 """Resolução nominal do raster de análise."""
@@ -37,6 +38,7 @@ class PageRaster:
         dpi: resolução gravada no arquivo original, se houver.
         color_mode: modo de cor do arquivo original.
         mean_saturation: saturação média (0 a 1) quando o original é colorido.
+        orientation: orientação prevista pela porta ``OrientationClassifier``, se calculada.
     """
 
     gray: NDArray[np.uint8]
@@ -44,6 +46,7 @@ class PageRaster:
     dpi: float | None
     color_mode: ColorMode | None = None
     mean_saturation: float | None = None
+    orientation: OrientationPrediction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,11 +126,19 @@ def robust_stats(values: Iterable[float]) -> Stats:
     return Stats(median=median, sigma=1.4826 * mad, n=len(data))
 
 
+BASELINE_EXCLUDED = "baseline_excluded"
+"""Chave de ``Observation.extra``: página avaliada, mas fora da linha de base (pouca tinta)."""
+
+
 def baseline_of(observations: Iterable[Observation]) -> dict[str, Stats]:
-    """Linha de base do lote: estatística robusta de cada medida, só das páginas elegíveis."""
+    """Linha de base do lote: estatística robusta de cada medida, só das páginas elegíveis.
+
+    Página com pouca tinta é avaliada, mas fica fora da linha de base
+    (``extra["baseline_excluded"]``): pouco escrito mede diferente e deslocaria a mediana.
+    """
     columns: dict[str, list[float]] = {}
     for obs in observations:
-        if not obs.eligible:
+        if not obs.eligible or obs.extra.get(BASELINE_EXCLUDED):
             continue
         for key, value in obs.values.items():
             columns.setdefault(key, []).append(value)

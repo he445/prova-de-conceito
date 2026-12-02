@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { api, blobUrl, download, getSession, json } from "./client";
+import type { SequenceStep } from "../lib/sequence";
+import { ApiError, api, blobUrl, download, getSession, json, raw } from "./client";
+import type { components } from "./schema";
 import type {
   Analysis,
   BatchStatus,
+  BoxLocks,
   BulkCorrection,
+  BulkDecision,
   CorrectedBatch,
   CorrectedPlan,
   DecisionAction,
@@ -40,12 +44,34 @@ export function isRunning(b: BatchStatus): boolean {
   return b.status === "queued" || b.status === "processing";
 }
 
+/** Travas das caixas do lote (capacidade box_locks); renovadas pelo motor a cada minuto. */
+export function useBoxLocks(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["box-locks", id] as const,
+    queryFn: () => api<BoxLocks>(`/batches/${id}/box-locks`),
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
 export function useReport(id: string, enabled = true) {
+  const qc = useQueryClient();
+  const batch = useBatch(id);
+  // Liberação por processo: enquanto a caixa é analisada, o relatório cresce a cada
+  // processo pronto; na passada final, recarrega uma vez.
+  const running = batch.data ? isRunning(batch.data) : false;
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) void qc.invalidateQueries({ queryKey: keys.report(id) });
+    wasRunning.current = running;
+  }, [running, id, qc]);
   return useQuery({
     queryKey: keys.report(id),
     queryFn: () => api<Analysis>(`/batches/${id}/report`),
     enabled,
-    staleTime: 60_000,
+    staleTime: running ? 0 : 60_000,
+    refetchInterval: running ? 3000 : false,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 409) && count < 2,
   });
 }
 
@@ -111,15 +137,33 @@ export function useBulkOperations(batchId: string) {
   return query;
 }
 
+/**
+ * Pedido de operação em lote: sem pasta = a caixa; com ``action`` = a mesma decisão nas
+ * pendentes (da ``rule``, ou de todas as regras sem ela: Aprovar tudo, ADR-0031).
+ */
+export interface BulkStart {
+  documentId?: string;
+  rule?: string;
+  action?: BulkDecision;
+  /** Ressalva gravada em cada decisão (só com ``action``). */
+  note?: string;
+  /** Página faltando também entra (só depois de o revisor confirmar a lista). */
+  includeMissing?: boolean;
+}
+
 export function useStartBulk(batchId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (documentId?: string) =>
-      json<BulkCorrection>(
-        `/batches/${batchId}/bulk-corrections`,
-        "POST",
-        documentId ? { scope: "document", document_id: documentId, reviewer: reviewer() } : { scope: "batch", reviewer: reviewer() },
-      ),
+    mutationFn: (req: BulkStart = {}) =>
+      json<BulkCorrection>(`/batches/${batchId}/bulk-corrections`, "POST", {
+        scope: req.documentId ? "document" : "batch",
+        ...(req.documentId ? { document_id: req.documentId } : {}),
+        ...(req.rule ? { rule: req.rule } : {}),
+        ...(req.action ? { action: req.action } : {}),
+        ...(req.action && req.note?.trim() ? { note: req.note.trim() } : {}),
+        ...(req.action && req.includeMissing ? { include_missing: true } : {}),
+        reviewer: reviewer(),
+      }),
     onSuccess: (op) => {
       qc.setQueryData<BulkCorrection[]>(keys.operations(batchId), (old) => [op, ...(old ?? [])]);
     },
@@ -137,13 +181,16 @@ export function useUndoBulk(batchId: string) {
   });
 }
 
-/** "Salvar correções": gera o lote corrigido e baixa o .zip. */
-export function useSaveCorrected(batchId: string, batchName: string) {
+/** "Salvar correções": gera o lote corrigido; no .zip, baixa o arquivo; em pasta, grava em output_dir. */
+export function useSaveCorrected(batchId: string, batchName: string, destination: "zip" | "folder" = "zip") {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      const saved = await json<CorrectedBatch>(`/batches/${batchId}/corrected-batch`, "POST", { reviewer: reviewer() });
-      await download(saved.download, `${batchName}-${saved.file}`);
+      const saved = await json<CorrectedBatch>(`/batches/${batchId}/corrected-batch`, "POST", {
+        reviewer: reviewer(),
+        destination,
+      });
+      if (saved.download) await download(saved.download, `${batchName}-${saved.file}`);
       return saved;
     },
     onSuccess: () => {
@@ -153,20 +200,57 @@ export function useSaveCorrected(batchId: string, batchName: string) {
   });
 }
 
+/** Uma decisão; ``note`` é a ressalva (vai para o relatório no defeito de origem). */
+function postDecision(findingId: string, action: DecisionAction, note?: string) {
+  const text = note?.trim();
+  return json<DecisionResponse>(`/findings/${findingId}/decision`, "POST", {
+    action,
+    reviewer: getSession().reviewer || "revisor",
+    ...(text ? { note: text } : {}),
+  });
+}
+
+function applyDecision(qc: ReturnType<typeof useQueryClient>, batchId: string, res: DecisionResponse) {
+  patchReport(qc, batchId, (r) => ({
+    ...r,
+    batch: { ...r.batch, summary: res.summary },
+    findings: r.findings.map((f) => (f.id === res.finding.id ? res.finding : f)),
+  }));
+}
+
 export function useDecide(batchId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ findingId, action }: { findingId: string; action: DecisionAction }) =>
-      json<DecisionResponse>(`/findings/${findingId}/decision`, "POST", {
-        action,
+    mutationFn: ({ findingId, action, note }: { findingId: string; action: DecisionAction; note?: string }) =>
+      postDecision(findingId, action, note),
+    onSuccess: (res) => {
+      applyDecision(qc, batchId, res);
+      void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
+      void qc.invalidateQueries({ queryKey: ["image", res.finding.target.id, "corrected"] });
+    },
+  });
+}
+
+/** Rotação escolhida pelo revisor: giro horário total da página na cópia (0 = não girar). */
+export function useRotate(batchId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pageId, angle }: { pageId: string; angle: number }) =>
+      json<DecisionResponse>(`/pages/${pageId}/rotation`, "PUT", {
+        angle_deg: angle,
         reviewer: getSession().reviewer || "revisor",
       }),
     onSuccess: (res) => {
-      patchReport(qc, batchId, (r) => ({
-        ...r,
-        batch: { ...r.batch, summary: res.summary },
-        findings: r.findings.map((f) => (f.id === res.finding.id ? res.finding : f)),
-      }));
+      patchReport(qc, batchId, (r) => {
+        const exists = r.findings.some((f) => f.id === res.finding.id);
+        return {
+          ...r,
+          batch: { ...r.batch, summary: res.summary },
+          findings: exists
+            ? r.findings.map((f) => (f.id === res.finding.id ? res.finding : f))
+            : [...r.findings, res.finding],
+        };
+      });
       void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
       void qc.invalidateQueries({ queryKey: ["image", res.finding.target.id, "corrected"] });
     },
@@ -206,6 +290,88 @@ export function useSetNumbering(batchId: string) {
       void qc.invalidateQueries({ queryKey: keys.report(batchId) });
       void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
     },
+  });
+}
+
+export type DocumentNumbering = components["schemas"]["document-numbering.schema"];
+
+/** Tela de Sequência: números digitados e ordem do documento, num passo só. */
+export function useSetDocumentNumbering(batchId: string, documentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (step: SequenceStep) =>
+      json<DocumentNumbering>(`/batches/${batchId}/documents/${documentId}/numbering`, "PUT", {
+        reviewer: reviewer(),
+        values: step.values,
+        ...(step.order === undefined ? {} : { order: step.order }),
+      }),
+    onSuccess: (res) => {
+      // Troca no relatório só o que mudou neste documento: a tela não pisca.
+      patchReport(qc, batchId, (r) => {
+        const ids = new Set([documentId, ...res.document.page_ids]);
+        return {
+          ...r,
+          batch: { ...r.batch, summary: res.summary },
+          documents: r.documents.map((d) => (d.id === documentId ? res.document : d)),
+          pages: r.pages.map((p) => (res.pages[p.id] ? { ...p, numbering: res.pages[p.id] } : p)),
+          findings: [
+            ...r.findings.filter((f) => !(ids.has(f.target.id) && SEQUENCE_RULES.has(f.rule))),
+            ...res.findings,
+          ],
+        };
+      });
+      void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
+    },
+  });
+}
+
+const SEQUENCE_RULES = new Set(["missing_page", "out_of_order", "numbering_review", "completeness_unverifiable"]);
+
+/** Folha que apareceu depois: envia o arquivo (posição 1 = antes da primeira; sem ela, pelo número). */
+export function useInsertPage(batchId: string, documentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ file, position }: { file: File; position?: number }) => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("reviewer", reviewer());
+      if (position) form.append("position", String(position));
+      const res = await raw(`/batches/${batchId}/documents/${documentId}/pages`, { method: "POST", body: form });
+      return (await res.json()) as components["schemas"]["page-insert-result.schema"];
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.report(batchId) });
+      void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
+      void qc.invalidateQueries({ queryKey: ["box-reports", batchId] });
+    },
+  });
+}
+
+/** Desfaz a inserção de uma folha. */
+export function useRemoveInsertedPage(batchId: string, documentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (pageId: string) =>
+      api<DocumentNumbering>(
+        `/batches/${batchId}/documents/${documentId}/pages/${pageId}?reviewer=${encodeURIComponent(reviewer())}`,
+        { method: "DELETE" },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.report(batchId) });
+      void qc.invalidateQueries({ queryKey: keys.plan(batchId) });
+    },
+  });
+}
+
+/** Recorte da região onde a numeração foi lida (só quando veio da imagem). */
+export function useNumberingCrop(pageId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["numbering-crop", pageId] as const,
+    queryFn: () => blobUrl(`/pages/${pageId}/numbering-crop`),
+    enabled,
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: false,
   });
 }
 

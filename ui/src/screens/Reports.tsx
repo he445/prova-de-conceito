@@ -1,8 +1,12 @@
 // Tela 8: relatório do lote e ordem de retrabalho por estação.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { raw, download } from "../api/client";
+import { useCapability } from "../api/engine";
 import { usePlan, useReport, useSaveCorrected } from "../api/hooks";
+import { BoxReportsCard } from "../components/BoxReportsCard";
 import { Card, ErrorBox, Loading, Stat } from "../components/ui";
+import type { Finding } from "../api/types";
+import { foliosText } from "../lib/corrections";
 import { csvObjects } from "../lib/csv";
 import { VERDICT_LABEL, friendlyParams, pct, ruleLabel } from "../lib/format";
 
@@ -25,6 +29,9 @@ export function Reports({ id }: { id: string }) {
   const report = useReport(id);
   const plan = usePlan(id, Boolean(report.data));
   const saveCorrected = useSaveCorrected(id, report.data?.batch.name ?? "lote");
+  const saveToFolder = useSaveCorrected(id, report.data?.batch.name ?? "lote", "folder");
+  const folderExport = useCapability("folder_export");
+  const canDownload = useCapability("upload");
   const exports = useMutation({ mutationFn: () => raw(`/batches/${id}/exports`, { method: "POST" }) });
   const rework = useQuery({
     queryKey: ["rework", id, report.dataUpdatedAt],
@@ -43,6 +50,12 @@ export function Reports({ id }: { id: string }) {
   const decided = r.findings.filter((f) => f.decision);
   const sourceDefects = decided.filter((f) => f.decision?.action === "source_defect");
   const falsePositives = decided.filter((f) => f.decision?.action === "approve");
+  const missingDefects = sourceDefects.filter((f) => f.rule === "missing_page");
+  const otherDefects = sourceDefects.filter((f) => f.rule !== "missing_page");
+  const pageDoc = new Map(r.pages.map((p) => [p.id, p.document_id]));
+  const docName = new Map(r.documents.map((d) => [d.id, d.name]));
+  const folder = (f: Finding) =>
+    docName.get(f.target.kind === "document" ? f.target.id : (pageDoc.get(f.target.id) ?? "")) ?? "";
   const byStation = new Map<string, Record<string, string>[]>();
   for (const item of rework.data ?? []) byStation.set(item.station ?? "", [...(byStation.get(item.station ?? "") ?? []), item]);
 
@@ -75,24 +88,47 @@ export function Reports({ id }: { id: string }) {
         )}
         {plan.data && !plan.data.can_save && (
           <div className="blocked-reason small">
-            Decida a página faltando antes de baixar: {plan.data.blockers.map((b) => b.document).join(", ")}.
+            Decida a página faltando antes de salvar: {plan.data.blockers.map((b) => b.document).join(", ")}.
           </div>
         )}
-        <button
-          className="primary"
-          disabled={!plan.data?.can_save || saveCorrected.isPending}
-          onClick={() => saveCorrected.mutate()}
-        >
-          {saveCorrected.isPending ? "Gerando o lote…" : "Baixar lote corrigido"}
-        </button>
-        <ErrorBox error={saveCorrected.error} />
-        {saveCorrected.data && (
-          <p className="small muted">
-            {saveCorrected.data.totals.exported} páginas exportadas, {saveCorrected.data.totals.removed} removida(s),{" "}
-            {saveCorrected.data.totals.corrected} corrigida(s). SHA-256 do zip: <code>{saveCorrected.data.sha256.slice(0, 16)}…</code>
-          </p>
+        <div className="row wrap">
+          {folderExport && (
+            <button
+              className="primary"
+              disabled={!plan.data?.can_save || saveToFolder.isPending}
+              onClick={() => saveToFolder.mutate()}
+            >
+              {saveToFolder.isPending ? "Gravando o lote…" : "Salvar na pasta de saída"}
+            </button>
+          )}
+          {(canDownload || !folderExport) && (
+            <button
+              className={folderExport ? "" : "primary"}
+              disabled={!plan.data?.can_save || saveCorrected.isPending}
+              onClick={() => saveCorrected.mutate()}
+            >
+              {saveCorrected.isPending ? "Gerando o lote…" : "Baixar lote corrigido (.zip)"}
+            </button>
+          )}
+        </div>
+        <ErrorBox error={saveToFolder.error ?? saveCorrected.error} />
+        {[saveToFolder.data, saveCorrected.data].map(
+          (saved) =>
+            saved && (
+              <p key={saved.file} className="small muted">
+                {saved.totals.exported} páginas exportadas, {saved.totals.removed} removida(s),{" "}
+                {saved.totals.corrected} corrigida(s).{" "}
+                {saved.folder ? (
+                  <>Gravado em <code>{saved.folder}</code>.</>
+                ) : (
+                  <>SHA-256 do zip: <code>{saved.sha256.slice(0, 16)}…</code></>
+                )}
+              </p>
+            ),
         )}
       </Card>
+
+      <BoxReportsCard batchId={id} refreshKey={(saveToFolder.data ? 1 : 0) + (saveCorrected.data ? 2 : 0)} />
 
       <Card title="Exportar">
         <div className="row wrap">
@@ -105,9 +141,40 @@ export function Reports({ id }: { id: string }) {
 
       {sourceDefects.length > 0 && (
         <Card title="Defeitos de origem (para o cliente)">
-          <ul className="plain">
-            {sourceDefects.map((f) => <li key={f.id}>{ruleLabel(f.rule)}: {f.message}</li>)}
-          </ul>
+          <p className="small muted">
+            Aceitos como estão: o problema veio do papel. A ressalva do revisor aparece em cada item e sai no
+            report.json e no findings.csv (coluna note).
+          </p>
+          {missingDefects.length > 0 && (
+            <>
+              <h3>Páginas faltando</h3>
+              <ul className="plain">
+                {missingDefects.map((f) => {
+                  const folios = ((f.correction.params?.missing as unknown[] | undefined) ?? []).map(String);
+                  return (
+                    <li key={f.id}>
+                      <strong>{folder(f)}</strong>: {folios.length ? foliosText(folios) : f.message}
+                      {f.decision?.note && <span className="ressalva"> — Ressalva: {f.decision.note}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          {otherDefects.length > 0 && (
+            <>
+              {missingDefects.length > 0 && <h3>Outros defeitos de origem</h3>}
+              <ul className="plain">
+                {otherDefects.map((f) => (
+                  <li key={f.id}>
+                    <span className="muted">{folder(f)} · </span>
+                    <strong>{ruleLabel(f.rule)}</strong>: {f.message}
+                    {f.decision?.note && <span className="ressalva"> — Ressalva: {f.decision.note}</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </Card>
       )}
 

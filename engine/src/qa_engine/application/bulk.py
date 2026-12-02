@@ -1,10 +1,10 @@
-"""Classificação do "Corrigir tudo" (``spec/corrections.md``).
+"""Classificação do "Corrigir tudo" (``docs/especificacoes/corrections.md``).
 
 Só entra o que é automático e seguro: correções de imagem na cópia, remoção
 de página em branco e reordenação pela numeração. Ficam pendentes, com o
 motivo: página faltando (aprovação manual), defeitos que exigem
-redigitalizar (nunca "melhorados" por software, seção 10 do ADD) e o que
-pede decisão humana, como duplicatas (seção 9 do ADD).
+redigitalizar (nunca "melhorados" por software) e o que pede decisão humana,
+como duplicatas (``docs/visao-geral/casos-de-borda.md``).
 """
 
 from __future__ import annotations
@@ -94,6 +94,11 @@ def skip_reason(finding: Mapping[str, Any]) -> tuple[str, str]:
             SkipCategory.MANUAL,
             "Duplicata nunca é removida automaticamente: duas vias podem ser legítimas.",
         )
+    if correction.get("params", {}).get("review"):
+        return (
+            SkipCategory.MANUAL,
+            f"Confiança média: confira e aplique (C). {correction['description']}",
+        )
     return SkipCategory.MANUAL, f"Exige decisão humana: {correction['description']}"
 
 
@@ -102,6 +107,8 @@ def is_automatic(finding: Mapping[str, Any]) -> bool:
     correction = finding["correction"]
     if correction["kind"] != CorrectionClass.AUTOMATIC.value:
         return False
+    if correction.get("params", {}).get("review"):
+        return False  # sugestão com confiança média: o revisor confere antes
     if finding["rule"] in MANUAL_ONLY_RULES | MISSING_PAGE_RULES | RESCAN_RULES:
         return False
     action = CorrectionAction(correction["action"])
@@ -112,7 +119,31 @@ def is_automatic(finding: Mapping[str, Any]) -> bool:
     return bool(finding["target"]["kind"] == "document")
 
 
-def plan_bulk(report: Mapping[str, Any], scope_kind: str, scope_id: str) -> BulkPlan:
+def _in_scope(
+    report: Mapping[str, Any], scope_kind: str, scope_id: str, rule: str | None
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """Documentos do escopo e as sinalizações **sem decisão** deles (da regra, se dada)."""
+    documents = [d for d in report["documents"] if scope_kind == "batch" or d["id"] == scope_id]
+    page_ids = {pid for d in documents for pid in d["page_ids"]}
+    doc_ids = {d["id"] for d in documents}
+    findings: list[Mapping[str, Any]] = []
+    for finding in report["findings"]:
+        target = finding["target"]
+        if finding.get("decision") or (rule is not None and finding["rule"] != rule):
+            continue
+        if target["kind"] == "page" and target["id"] not in page_ids:
+            continue
+        if target["kind"] == "document" and target["id"] not in doc_ids:
+            continue
+        if target["kind"] == "batch" and scope_kind != "batch":
+            continue
+        findings.append(finding)
+    return documents, findings
+
+
+def plan_bulk(
+    report: Mapping[str, Any], scope_kind: str, scope_id: str, rule: str | None = None
+) -> BulkPlan:
     """Separa o que o "Corrigir tudo" aplica do que deixa pendente.
 
     Só considera sinalizações **sem decisão** dentro do escopo. A ordem das
@@ -120,24 +151,15 @@ def plan_bulk(report: Mapping[str, Any], scope_kind: str, scope_id: str) -> Bulk
 
     Args:
         report: relatório no formato de ``analysis.schema.json``.
-        scope_kind: ``batch`` ou ``document``.
+        scope_kind: ``batch`` ou ``document`` (a pasta do processo).
         scope_id: identificador do lote ou do documento.
+        rule: só as sinalizações desta regra (``None``: todas).
     """
-    documents = [d for d in report["documents"] if scope_kind == "batch" or d["id"] == scope_id]
-    page_doc = {pid: d for d in documents for pid in d["page_ids"]}
-    doc_ids = {d["id"] for d in documents}
+    documents, in_scope = _in_scope(report, scope_kind, scope_id, rule)
     by_target: dict[str, list[Mapping[str, Any]]] = {}
     skipped: list[dict[str, Any]] = []
-    for finding in report["findings"]:
+    for finding in in_scope:
         target = finding["target"]
-        if finding.get("decision"):
-            continue
-        if target["kind"] == "page" and target["id"] not in page_doc:
-            continue
-        if target["kind"] == "document" and target["id"] not in doc_ids:
-            continue
-        if target["kind"] == "batch" and scope_kind != "batch":
-            continue
         if is_automatic(finding):
             by_target.setdefault(target["id"], []).append(finding)
         else:
@@ -171,3 +193,54 @@ def plan_bulk(report: Mapping[str, Any], scope_kind: str, scope_id: str) -> Bulk
                 )
             )
     return BulkPlan(units=tuple(units), skipped=tuple(skipped))
+
+
+DECISION_EXCLUDED_RULES = MISSING_PAGE_RULES
+"""Regras fora do "Decidir semelhantes": cada página faltando pede decisão própria
+(retrabalho, defeito de origem ou aprovar mesmo assim), e salvar depende disso."""
+
+
+def plan_decisions(
+    report: Mapping[str, Any],
+    scope_kind: str,
+    scope_id: str,
+    rule: str | None,
+    include_missing: bool = False,
+) -> BulkPlan:
+    """A mesma decisão em todas as sinalizações sem decisão do escopo.
+
+    Com ``rule``, é o "Decidir semelhantes" (só aquela regra); sem ``rule``, todas as
+    regras ("Aprovar tudo como defeito de origem", ADR-0031). Página faltando só entra com
+    ``include_missing``: o revisor confirmou a lista de pastas e folhas antes.
+
+    Uma unidade de progresso por documento (a decisão não regrava imagem: só ``correct``
+    muda a cadeia de correções da página). Nada fica pendente por categoria.
+
+    Raises:
+        ValueError: página faltando pedida sem ``include_missing``.
+    """
+    if rule in DECISION_EXCLUDED_RULES and not include_missing:
+        raise ValueError(
+            "Página faltando não entra em decisão em lote: decida cada uma na revisão."
+        )
+    documents, in_scope = _in_scope(report, scope_kind, scope_id, rule)
+    if not include_missing:
+        in_scope = [f for f in in_scope if f["rule"] not in DECISION_EXCLUDED_RULES]
+    page_doc = {pid: d["id"] for d in documents for pid in d["page_ids"]}
+    by_doc: dict[str, list[Mapping[str, Any]]] = {}
+    for finding in in_scope:
+        target = finding["target"]
+        doc_id = page_doc.get(target["id"], target["id"])
+        by_doc.setdefault(doc_id, []).append(finding)
+    units = [
+        BulkUnit(
+            label=d["name"], page_id=None, findings=tuple(by_doc.pop(d["id"])), image_findings=()
+        )
+        for d in documents
+        if d["id"] in by_doc
+    ]
+    # O que sobrou tem alvo na caixa (só no escopo da caixa inteira).
+    batch_level = tuple(f for found in by_doc.values() for f in found)
+    if batch_level:
+        units.append(BulkUnit(label="caixa", page_id=None, findings=batch_level, image_findings=()))
+    return BulkPlan(units=tuple(units), skipped=())

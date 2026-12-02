@@ -1,5 +1,8 @@
 // Cliente HTTP fino: base do motor, autenticação Bearer opcional, erros RFC 9457 e de rede.
 import { clearStore, readStore, writeStore } from "../lib/storage";
+import type { Health } from "./types";
+
+export type { Health } from "./types";
 
 // Chaves novas: a versão anterior gravava o endereço do motor e o reusava para sempre,
 // por cima do endereço da publicação; um endereço velho no celular dava "Failed to fetch".
@@ -60,11 +63,22 @@ export function onSessionChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Valor recusado pelo motor, um por chave (configuração inválida). */
+export interface FieldProblem {
+  key: string;
+  source: string;
+  expected: string;
+  value?: unknown;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly title: string,
     readonly detail?: string,
+    readonly problems: FieldProblem[] = [],
+    /** Corpo inteiro do problema (campos além de title e detail, ex.: locks). */
+    readonly body: Record<string, unknown> = {},
   ) {
     super(detail ? `${title}: ${detail}` : title);
   }
@@ -107,10 +121,14 @@ export async function raw(path: string, init: RequestInit = {}): Promise<Respons
   if (!response.ok) {
     let title = response.statusText || `Erro ${response.status}`;
     let detail: string | undefined;
+    let problems: FieldProblem[] = [];
+    let extra: Record<string, unknown> = {};
     try {
-      const body = (await response.json()) as { title?: string; detail?: string };
+      const body = (await response.json()) as { title?: string; detail?: string; problems?: FieldProblem[] };
       title = body.title ?? title;
       detail = body.detail;
+      problems = body.problems ?? [];
+      extra = body as Record<string, unknown>;
     } catch {
       /* corpo não é JSON (ex.: página do Render enquanto o motor acorda) */
     }
@@ -121,16 +139,9 @@ export async function raw(path: string, init: RequestInit = {}): Promise<Respons
     if (response.status === 502 || response.status === 503) {
       detail = detail ?? "O motor está reiniciando ou acordando. Tente de novo em alguns segundos.";
     }
-    throw new ApiError(response.status, title, detail);
+    throw new ApiError(response.status, title, detail, problems, extra);
   }
   return response;
-}
-
-export interface Health {
-  status: "ok";
-  version: string;
-  auth_required: boolean;
-  demo_batches: number;
 }
 
 /** ``GET /health`` (público): o motor está no ar e o que a entrada deve pedir. */

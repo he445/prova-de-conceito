@@ -1,6 +1,8 @@
 // Estado do motor descoberto na partida (``GET /health``), disponível para as telas.
+// As telas perguntam "o motor oferece X?" (capabilities), nunca "qual é o modo?": o mesmo
+// build serve a demonstração (cloud) e o uso de verdade (server, inclusive no Google Cloud).
 import { createContext, useContext } from "react";
-import type { Health } from "./client";
+import type { Capability, Health } from "./types";
 
 export const EngineContext = createContext<Health | null>(null);
 
@@ -8,4 +10,13 @@ export function useEngine(): Health {
   const engine = useContext(EngineContext);
   if (!engine) throw new Error("useEngine fora de EngineContext");
   return engine;
+}
+
+/** Se o motor oferece uma capacidade (``capabilities`` em ``/health``). */
+export function hasCapability(engine: Health, capability: Capability): boolean {
+  return engine.capabilities.includes(capability);
+}
+
+export function useCapability(capability: Capability): boolean {
+  return hasCapability(useEngine(), capability);
 }

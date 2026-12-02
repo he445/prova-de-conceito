@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "settings.schema.json",
+  "title": "Settings",
+  "description": "Configuração do servidor: pastas, recursos e acesso. Descreve o servidor, não o padrão de qualidade (esse fica no perfil). Camadas, da mais fraca para a mais forte: padrões embutidos, arquivo da máquina (QA_CONFIG_FILE, opcional; no Google Cloud, um segredo montado como arquivo) e variáveis QA_*. Cada camada é validada sozinha; valor inválido impede o motor de subir.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workers": {
+      "description": "Quantos processos analisam ao mesmo tempo. `auto` = núcleos − 1, mínimo 1. Variável: QA_WORKERS.",
+      "oneOf": [
+        {
+          "const": "auto"
+        },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      ],
+      "default": "auto"
+    },
+    "max_memory_mb": {
+      "description": "Teto de memória da análise, em MB; o motor reduz o paralelismo para caber nele. `auto` = metade da memória do computador. Variável: QA_MAX_MEMORY_MB.",
+      "oneOf": [
+        {
+          "const": "auto"
+        },
+        {
+          "type": "integer",
+          "minimum": 256
+        }
+      ],
+      "default": "auto"
+    },
+    "data_dir": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Banco SQLite, miniaturas, cópias corrigidas e log. Padrão: `./data`. Variável: QA_DATA_DIR."
+    },
+    "output_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Onde vai o lote corrigido gravado em pasta (modo server). Padrão: `saida` dentro de `data_dir`. Variável: QA_OUTPUT_DIR. Vazio = o padrão calculado."
+    },
+    "temp_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Arquivos temporários de correção. Padrão: `tmp` dentro de `data_dir`. Variável: QA_TEMP_DIR. Vazio = o padrão calculado."
+    },
+    "allowed_roots": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "Pastas do servidor de onde se pode abrir lote (compartilhamento montado ou bucket do Cloud Storage montado). Vazio = abrir lote por pasta desligado (no web app nunca vale qualquer pasta). Variável: QA_ALLOWED_ROOTS (separadas por `;`).",
+      "default": []
+    },
+    "default_station": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Identificador da estação usada quando o arquivo não diz de qual digitalizadora veio. Variável: QA_DEFAULT_STATION.",
+      "default": null
+    },
+    "batch_settle_seconds": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3600,
+      "description": "Espera o lote ficar esse tempo sem nenhum arquivo mudar antes de analisar (a digitalizadora pode ainda estar gravando). Padrão: 0. Variável: QA_BATCH_SETTLE_SECONDS."
+    },
+    "retention_days": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Quanto tempo ficam guardados os lotes enviados, as miniaturas e as cópias corrigidas. Padrão: 1. Variáveis: QA_RETENTION_DAYS ou QA_RETENTION_HOURS."
+    },
+    "log_level": {
+      "enum": [
+        "debug",
+        "info",
+        "warning",
+        "error"
+      ],
+      "description": "Detalhe do log. Variável: QA_LOG_LEVEL.",
+      "default": "info"
+    },
+    "profiles_dir": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pasta dos perfis YAML. Padrão: `profiles` ao lado do programa. Variável: QA_PROFILES_DIR."
+    },
+    "ui_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Interface compilada para servir na mesma origem. Variável: QA_UI_DIR.",
+      "default": null
+    },
+    "demo_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Lotes de demonstração, uma subpasta por lote. Variável: QA_DEMO_DIR.",
+      "default": null
+    },
+    "models_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Pasta dos modelos embarcados, com models.lock.json ao lado. Padrão: vazio (sem modelos); na imagem Docker, /app/models. Variável: QA_MODELS_DIR.",
+      "default": null
+    },
+    "max_upload_mb": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Limite do envio de lote pelo navegador, em MB. Variável: QA_MAX_UPLOAD_MB.",
+      "default": 2048
+    },
+    "cors_origins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Origens de interface publicada noutro endereço. Vazio = nenhuma (interface na mesma origem). Variável: QA_CORS_ORIGINS (separadas por vírgula).",
+      "default": []
+    },
+    "api_token": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Token exigido em `Authorization: Bearer`. Vazio desliga a autenticação (só desenvolvimento e demonstração com dados sintéticos). Só por variável (no Google Cloud, do Secret Manager); nunca é devolvido pela API. Variável: QA_API_TOKEN.",
+      "default": null
+    },
+    "diagnostics_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Pasta compartilhada da rede onde cada instância do motor grava seus erros, para ver todas num lugar só. Vazio = só neste servidor. Variável: QA_DIAGNOSTICS_DIR.",
+      "default": null
+    },
+    "reports_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Pasta compartilhada da rede onde cada caixa concluída grava o relatório (JSON e PDF), lida pela tela de Gestão de qualquer instância, e onde ficam as travas das caixas em conferência (subpasta travas). Vazio = relatórios só na pasta de saída e trava só neste computador. Variável: QA_REPORTS_DIR.",
+      "default": null
+    },
+    "backup_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Pasta onde o motor (modo server) grava, uma vez por dia e ao parar, uma cópia consistente do banco (decisões e auditoria), numa subpasta por instância, guardando as 14 mais recentes. Vazio = cópias em `backups` dentro de `data_dir`. Variável: QA_BACKUP_DIR.",
+      "default": null
+    },
+    "admin_token_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^scrypt\\$\\d+\\$\\d+\\$\\d+\\$[A-Za-z0-9_=-]+\\$[A-Za-z0-9_=-]+$",
+      "description": "Hash (scrypt) do token de administrador, gerado por `qa admin token`. No arquivo da máquina ou na variável QA_ADMIN_TOKEN_HASH (no Google Cloud, do Secret Manager). Vazio = área de administração desligada.",
+      "default": null
+    },
+    "locked": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Só no arquivo da máquina: chaves que as camadas seguintes (arquivo do usuário, variáveis e argumentos) não podem mudar.",
+      "properties": {
+        "keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workers",
+              "max_memory_mb",
+              "data_dir",
+              "output_dir",
+              "temp_dir",
+              "allowed_roots",
+              "default_station",
+              "batch_settle_seconds",
+              "retention_days",
+              "log_level",
+              "profiles_dir",
+              "ui_dir",
+              "demo_dir",
+              "models_dir",
+              "max_upload_mb",
+              "cors_origins",
+              "api_token",
+              "diagnostics_dir",
+              "reports_dir",
+              "backup_dir"
+            ]
+          },
+          "description": "Nomes das chaves travadas."
+        }
+      }
+    }
+  }
+}

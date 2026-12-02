@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "local-batch-request.schema.json",
+  "title": "LocalBatchRequest",
+  "description": "Abrir um lote numa pasta do servidor (compartilhamento montado ou bucket do Cloud Storage montado), lido no lugar e só para leitura.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "path"
+  ],
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pasta do lote no servidor, dentro de allowed_roots (/mnt/lotes/0412)."
+    },
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Perfil usado na análise. Padrão: sos-piloto, se existir; senão demo."
+    },
+    "station_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Estação das páginas cujo arquivo não identifica a digitalizadora. Padrão: a estação padrão do servidor (default_station)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Nome do lote. Padrão: nome da pasta."
+    },
+    "take_over": {
+      "type": "boolean",
+      "default": false,
+      "description": "Assumir as caixas cuja trava foi abandonada (sem renovação há mais de dez minutos). Fica registrado quem assumiu. Trava viva nunca é assumida."
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Quem abre o lote; a trava de cada caixa fica no nome dele. Padrão: \"conferente\"."
+    }
+  }
+}

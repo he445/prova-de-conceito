@@ -1,8 +1,9 @@
 // Telas 4 e 5: fila de revisão e detalhe da página, operadas pelo teclado.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDecide, usePageImage, useReport, useSetNumbering, useUndo } from "../api/hooks";
+import { isRunning, useBatch, useDecide, usePageImage, useReport, useRotate, useSetNumbering, useUndo } from "../api/hooks";
 import type { Analysis, DecisionAction, Severity } from "../api/types";
-import { BulkBatchButton } from "../components/BulkButton";
+import { BulkButtons } from "../components/BulkButton";
+import { SimilarDecisions } from "../components/SimilarDecisions";
 import { Viewer, type ViewerHandle } from "../components/Viewer";
 import { ErrorBox, Loading, SeverityBadge, Thumb } from "../components/ui";
 import {
@@ -16,28 +17,69 @@ import {
   pct,
   ruleLabel,
 } from "../lib/format";
-import { SHORTCUTS, isTyping, keyToAction } from "../lib/keys";
-import { buildQueue, clampIndex, type QueueFilter, type QueueItem } from "../lib/queue";
-import { href } from "../router";
+import { SHORTCUTS, currentRotation, isTyping, keyToAction, nextRotation } from "../lib/keys";
+import { buildQueue, clampIndex, folderCounts, nextPendingFolder, type QueueFilter, type QueueItem } from "../lib/queue";
+import { href, navigate } from "../router";
 
-export function Review({ id }: { id: string }) {
+/** Na URL, "todas" mostra a fila de todas as pastas juntas. */
+const ALL_FOLDERS = "todas";
+
+export function Review({ id, doc }: { id: string; doc?: string }) {
   const report = useReport(id);
   if (report.isLoading) return <Loading />;
   if (report.error || !report.data) return <div className="page"><ErrorBox error={report.error} /></div>;
-  return <ReviewQueue report={report.data} />;
+  return <ReviewQueue report={report.data} doc={doc} />;
 }
 
-function ReviewQueue({ report }: { report: Analysis }) {
+function ReviewQueue({ report, doc }: { report: Analysis; doc?: string }) {
   const batchId = report.batch.id;
-  const [filter, setFilter] = useState<QueueFilter>({ severity: null, rule: null, pendingOnly: true });
+  const [baseFilter, setFilter] = useState<QueueFilter>({ severity: null, rule: null, pendingOnly: true });
   const [index, setIndex] = useState(0);
+  // A revisão anda pasta por pasta: sem pasta na URL, abre a primeira com pendência.
+  const folders = useMemo(() => folderCounts(report), [report]);
+  const [defaultFolder] = useState(() => nextPendingFolder(folders) ?? report.documents[0]?.id);
+  const folder = doc === ALL_FOLDERS ? null : (doc ?? defaultFolder ?? null);
+  const folderInfo = folders.find((c) => c.document.id === folder);
+  const nextFolder = nextPendingFolder(folders, folder);
+  const nextFolderName = folders.find((c) => c.document.id === nextFolder)?.document.name;
+  const filter = useMemo(() => ({ ...baseFilter, document: folder }), [baseFilter, folder]);
+  const goFolder = (target: string | null) => navigate({ name: "review", id: batchId, doc: target ?? ALL_FOLDERS });
+  useEffect(() => setIndex(0), [folder]);
   const [history, setHistory] = useState<string[]>([]);
   const [numberingOpen, setNumberingOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
   const setMessage = (text: string) => setToast((t) => ({ text, n: (t?.n ?? 0) + 1 }));
   const viewer = useRef<ViewerHandle>(null);
+  const batch = useBatch(batchId);
+  const analyzing = batch.data ? isRunning(batch.data) : false;
   const decide = useDecide(batchId);
   const undo = useUndo(batchId);
+  const rotateMutation = useRotate(batchId);
+  const correctedPages = useMemo(
+    () =>
+      new Set(
+        report.findings
+          .filter((f) => f.target.kind === "page" && f.decision?.action === "correct" && f.correction.kind === "automatic")
+          .map((f) => f.target.id),
+      ),
+    [report.findings],
+  );
+
+  function rotate(delta: 90 | 180 | 270) {
+    const pageId = current?.page?.id;
+    if (!pageId || rotateMutation.isPending) return;
+    const angle = nextRotation(currentRotation(report.findings, pageId), delta);
+    rotateMutation.mutate(
+      { pageId, angle },
+      {
+        onSuccess: (res) => {
+          setHistory((h) => [...h, res.finding.id]);
+          setMessage(angle ? `Página girada ${angle}° na cópia.` : "Página de volta à orientação original.");
+        },
+        onError: (err) => setMessage(err.message),
+      },
+    );
+  }
 
   const queue = useMemo(() => buildQueue(report, filter), [report, filter]);
   const current = queue[clampIndex(index, queue.length)];
@@ -111,6 +153,8 @@ function ReviewQueue({ report }: { report: Analysis }) {
         case "numbering":
           if (current?.page) setNumberingOpen(true);
           return;
+        case "rotate":
+          return rotate(action.delta);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -121,11 +165,38 @@ function ReviewQueue({ report }: { report: Analysis }) {
     <div className="review">
       <aside className="queue">
         <div className="queue-head">
-          <div className="queue-progress">
-            <strong>{done}</strong> de {report.findings.length} decididas
-            <div className="progress small"><div style={{ width: pct(report.findings.length ? done / report.findings.length : 0) }} /></div>
+          <div className="folder-bar">
+            <label className="small muted" htmlFor="review-folder">Pasta</label>
+            <select id="review-folder" value={folder ?? ALL_FOLDERS} onChange={(e) => goFolder(e.target.value === ALL_FOLDERS ? null : e.target.value)}>
+              <option value={ALL_FOLDERS}>Todas as pastas ({report.findings.length - done} pendente(s))</option>
+              {folders.map((c) => (
+                <option key={c.document.id} value={c.document.id}>
+                  {c.pending > 0 ? "● " : "✓ "}
+                  {c.document.name} — {c.pending > 0 ? `${c.pending} pendente(s)` : "concluída"}
+                </option>
+              ))}
+            </select>
+            {nextFolder && (
+              <button className="small-btn" onClick={() => goFolder(nextFolder)} title={`Próxima pasta com pendência: ${nextFolderName}`}>
+                Próxima pasta →
+              </button>
+            )}
           </div>
-          <BulkBatchButton batchId={batchId} className="full" />
+          <div className="queue-progress">
+            {folderInfo ? (
+              <>
+                <strong>{folderInfo.total - folderInfo.pending}</strong> de {folderInfo.total} decididas nesta pasta
+                <div className="progress small"><div style={{ width: pct(folderInfo.total ? (folderInfo.total - folderInfo.pending) / folderInfo.total : 1) }} /></div>
+                <span className="small muted">Caixa: {done} de {report.findings.length}</span>
+              </>
+            ) : (
+              <>
+                <strong>{done}</strong> de {report.findings.length} decididas
+                <div className="progress small"><div style={{ width: pct(report.findings.length ? done / report.findings.length : 0) }} /></div>
+              </>
+            )}
+          </div>
+          <BulkButtons batchId={batchId} document={current?.document} analyzing={analyzing} />
           <div className="filters">
             {SEVERITIES.map((sev, i) => (
               <button
@@ -165,19 +236,60 @@ function ReviewQueue({ report }: { report: Analysis }) {
         </div>
         <ol className="queue-list">
           {queue.map((item, i) => (
-            <QueueRow key={item.finding.id} item={item} active={item === current} onClick={() => setIndex(i)} />
+            <QueueRow
+              key={item.finding.id}
+              item={item}
+              active={item === current}
+              corrected={Boolean(item.imagePage && correctedPages.has(item.imagePage.id))}
+              onClick={() => setIndex(i)}
+            />
           ))}
         </ol>
         {queue.length === 0 && <p className="muted pad">Nada na fila com esses filtros.</p>}
       </aside>
 
       <main className="detail">
+        {folderInfo && (
+          <div className="folder-title">
+            <span className="small muted">Pasta</span> <strong>{folderInfo.document.name}</strong>
+            <span className="small muted">
+              {folderInfo.pending > 0 ? `${folderInfo.pending} pendente(s) nesta pasta` : "pasta concluída"}
+            </span>
+          </div>
+        )}
         {current ? (
-          <Detail item={current} viewer={viewer} busy={decide.isPending} onDecide={act} onNumbering={() => setNumberingOpen(true)} />
+          <Detail
+            item={current}
+            viewer={viewer}
+            busy={decide.isPending || rotateMutation.isPending}
+            onDecide={act}
+            onNumbering={() => setNumberingOpen(true)}
+            onRotate={rotate}
+            rotation={current.page ? currentRotation(report.findings, current.page.id) : 0}
+            pageCorrected={Boolean(current.imagePage && correctedPages.has(current.imagePage.id))}
+            extra={
+              <SimilarDecisions
+                batchId={batchId}
+                report={report}
+                rule={current.finding.rule}
+                document={current.document}
+              />
+            }
+          />
         ) : (
           <div className="empty">
-            <h2>Fila vazia</h2>
-            <p className="muted">Tudo decidido. Veja o <a href={href({ name: "reports", id: batchId })}>relatório e a ordem de retrabalho</a>.</p>
+            {folderInfo && folderInfo.pending === 0 && nextFolder ? (
+              <>
+                <h2>Pasta {folderInfo.document.name} concluída</h2>
+                <p className="muted">Ainda há pendência em outras pastas.</p>
+                <button className="primary" onClick={() => goFolder(nextFolder)}>Ir para a próxima pasta: {nextFolderName} →</button>
+              </>
+            ) : (
+              <>
+                <h2>Fila vazia</h2>
+                <p className="muted">Tudo decidido. Veja o <a href={href({ name: "reports", id: batchId })}>relatório e a ordem de retrabalho</a>.</p>
+              </>
+            )}
           </div>
         )}
         {toast && (
@@ -194,7 +306,7 @@ function ReviewQueue({ report }: { report: Analysis }) {
   );
 }
 
-function QueueRow({ item, active, onClick }: { item: QueueItem; active: boolean; onClick: () => void }) {
+function QueueRow({ item, active, corrected, onClick }: { item: QueueItem; active: boolean; corrected: boolean; onClick: () => void }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest" });
@@ -202,7 +314,7 @@ function QueueRow({ item, active, onClick }: { item: QueueItem; active: boolean;
   const f = item.finding;
   return (
     <li ref={ref} className={`queue-row ${active ? "active" : ""} ${f.decision ? "decided" : ""}`} onClick={onClick}>
-      <Thumb pageId={item.imagePage?.id} width={56} />
+      <Thumb pageId={item.imagePage?.id} width={56} variant={corrected ? "corrected" : "original"} />
       <div className="queue-text">
         <div className="row tight">
           <SeverityBadge severity={f.severity} />
@@ -224,15 +336,24 @@ function Detail({
   busy,
   onDecide,
   onNumbering,
+  onRotate,
+  rotation,
+  pageCorrected,
+  extra,
 }: {
   item: QueueItem;
   viewer: React.RefObject<ViewerHandle>;
   busy: boolean;
   onDecide: (a: DecisionAction) => void;
   onNumbering: () => void;
+  onRotate: (delta: 90 | 180 | 270) => void;
+  rotation: number;
+  pageCorrected: boolean;
+  /** Abaixo das ações: "Decidir semelhantes". */
+  extra?: React.ReactNode;
 }) {
   const f = item.finding;
-  const corrected = f.decision?.action === "correct" && f.correction.kind === "automatic" && f.target.kind === "page";
+  const corrected = pageCorrected && f.target.kind === "page";
   const [showAfter, setShowAfter] = useState(true);
   const variant = corrected && showAfter ? "corrected" : "original";
   const image = usePageImage(item.imagePage?.id, variant);
@@ -284,6 +405,23 @@ function Detail({
           <p className="small muted">
             {DECISION_LABEL[f.decision.action]} por {f.decision.reviewer} em {new Date(f.decision.decided_at).toLocaleString("pt-BR")}
           </p>
+        )}
+
+        {extra}
+
+        {page && (
+          <div className="rotation">
+            <h3>Girar a página</h3>
+            <div className="row tight">
+              <button disabled={busy} onClick={() => onRotate(270)} title="Tecla Q"><kbd>Q</kbd> ↺ 90°</button>
+              <button disabled={busy} onClick={() => onRotate(90)} title="Tecla E"><kbd>E</kbd> ↻ 90°</button>
+              <button disabled={busy} onClick={() => onRotate(180)} title="Tecla W"><kbd>W</kbd> 180°</button>
+            </div>
+            <p className="small muted">
+              {rotation ? `Na cópia: girada ${rotation}° no sentido horário.` : "Na cópia: orientação original."} O
+              original não muda.
+            </p>
+          </div>
         )}
 
         <h3>Página</h3>
