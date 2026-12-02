@@ -2,6 +2,8 @@
 
 Status: aceito · Data: 2026-11-05 · Decisores: Everton Ferreira
 
+> **Atualização:** O mesmo SQL puro roda também no PostgreSQL (Cloud SQL), por um segundo adaptador ([ADR-0034](0034-cloud-sql-cloud-storage-e-varias-instancias.md)). SQLite continua para desenvolvimento, linha de comando e servidor único.
+
 ## Contexto
 
 A PoC precisa guardar lotes, sinalizações e decisões sem infraestrutura, e os dados

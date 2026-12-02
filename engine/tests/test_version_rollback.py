@@ -21,8 +21,8 @@ from qa_engine.adapters.database_backup import (
     restore_before_update,
     update_copies,
 )
+from qa_engine.adapters.repository import SqliteRepository
 from qa_engine.adapters.shared_reports import SharedReportsFolder
-from qa_engine.adapters.sqlite import SqliteRepository
 from qa_engine.application.contracts import validate
 from qa_engine.application.management import management_view, version_key
 from qa_engine.entrypoints.cli.main import main as cli
@@ -31,6 +31,10 @@ from qa_engine.entrypoints.http.settings import Settings
 
 NOW = datetime(2026, 11, 12, 19, 0, tzinfo=UTC)
 LAST = "0012_program_versions.sql"
+
+# O arquivo SQLite em si: cópia, restauração e volta de versão (no Cloud SQL, backup
+# automático e recuperação até o minuto; ADR-0034).
+pytestmark = pytest.mark.sqlite_only
 
 
 def settings_for(tmp_path: Path, repo: Path, reports: Path | None = None) -> Settings:

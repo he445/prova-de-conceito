@@ -1,6 +1,8 @@
 # 0033: Preparação para o Google Cloud
 
-Status: aceito · Data: 2026-12-02 · Decisores: Everton Ferreira
+Status: substituído em parte · Data: 2026-12-02 · Decisores: Everton Ferreira
+
+> **Atualização:** Etapas 2 e 3 substituídas pelo [ADR-0034](0034-cloud-sql-cloud-storage-e-varias-instancias.md) (Cloud SQL, Cloud Storage, várias instâncias) e pelo [ADR-0035](0035-terraform-e-entrega-continua.md) (Terraform e entrega contínua). Continuam valendo: imagem com modelos, log em JSON, segredos no Secret Manager e a demonstração no Cloud Run.
 
 ## Contexto
 

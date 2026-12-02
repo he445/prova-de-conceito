@@ -1,16 +1,38 @@
-"""Porta ``Repository`` em SQLite, com migrações em SQL puro (ADR-0005)."""
+"""Porta ``Repository`` em SQL puro (ADR-0005): SQLite ou PostgreSQL (ADR-0034).
+
+O mesmo código e as mesmas consultas servem os dois bancos; o que muda (marcador de
+parâmetro, tipo da linha, execução de migração) fica em :mod:`qa_engine.adapters.sql`.
+As migrações têm o mesmo nome nos dois dialetos: ``migrations/*.sql`` (SQLite) e
+``migrations/postgres/*.sql`` (PostgreSQL), para ``schema_migrations`` dizer a mesma
+coisa nos dois.
+"""
 
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from qa_engine.adapters.sql import (
+    POSTGRES,
+    Database,
+    PostgresDatabase,
+    PostgresTarget,
+    SqliteDatabase,
+)
+
+if TYPE_CHECKING:
+    from qa_engine.application.settings import Settings
+
+MIGRATION_LOCK = 7_270_011
+"""Chave da trava consultiva do PostgreSQL que serializa as migrações entre instâncias."""
+DB_FILE = "qa.sqlite3"
+"""Arquivo do banco SQLite dentro de ``data_dir``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,15 +75,20 @@ class BatchRow:
         return data
 
 
-class SqliteRepository:
-    """Armazenamento de lotes, sinalizações e decisões num único arquivo."""
+def migration_names(dialect: str) -> list[str]:
+    """Migrações que esta versão conhece, em ordem (iguais nos dois dialetos)."""
+    folder = resources.files("qa_engine.adapters") / "migrations"
+    if dialect == POSTGRES:
+        folder = folder / "postgres"
+    return sorted(i.name for i in folder.iterdir() if i.name.endswith(".sql"))
 
-    def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA journal_mode = WAL")
+
+class SqlRepository:
+    """Armazenamento de lotes, sinalizações e decisões (SQLite ou PostgreSQL)."""
+
+    def __init__(self, db: Database) -> None:
+        self._conn = db
+        self.dialect = db.dialect
         self._lock = threading.RLock()
         self._migrate()
 
@@ -69,24 +96,23 @@ class SqliteRepository:
         """Fecha a conexão, esperando quem a está usando.
 
         Fechar no meio de uma consulta de outra thread (trabalho de fundo ainda rodando
-        ao fechar o programa) derruba o processo no Windows. Depois de fechado, cada
-        operação levanta ``sqlite3.ProgrammingError``, que o trabalho de fundo trata.
+        ao parar o motor) derruba o processo. Depois de fechado, cada operação levanta
+        erro, que o trabalho de fundo trata (``Engine.closing``).
         """
         with self._lock:
             self._conn.close()
 
-    def _one(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Row | None:
+    def _one(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
         # A conexão é compartilhada entre as threads da API: toda leitura passa pelo lock.
         with self._lock:
-            row: sqlite3.Row | None = self._conn.execute(sql, params).fetchone()
-            return row
+            return self._conn.execute(sql, params).fetchone()
 
-    def _all(self, sql: str, params: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
+    def _all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
         with self._lock:
             return list(self._conn.execute(sql, params).fetchall())
 
     @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
+    def _tx(self) -> Iterator[Database]:
         with self._lock:
             self._conn.execute("BEGIN")
             try:
@@ -96,20 +122,51 @@ class SqliteRepository:
                 raise
             self._conn.execute("COMMIT")
 
+    @contextmanager
+    def _migration_lock(self) -> Iterator[None]:
+        """Uma instância migra por vez: várias sobem juntas numa implantação.
+
+        No PostgreSQL, trava consultiva da sessão; no SQLite o motor é um só por arquivo.
+        """
+        if self.dialect != POSTGRES:
+            yield
+            return
+        self._conn.execute("SELECT pg_advisory_lock(?)", (MIGRATION_LOCK,))
+        try:
+            yield
+        finally:
+            self._conn.execute("SELECT pg_advisory_unlock(?)", (MIGRATION_LOCK,))
+
     def _migrate(self) -> None:
-        with self._lock:
+        """Aplica as migrações que faltam; recusa banco de uma versão mais nova.
+
+        Raises:
+            DatabaseNewerError: o banco tem migração que esta versão não conhece (alguém
+                voltou de versão). Nada é alterado.
+        """
+        from qa_engine.adapters.database_backup import DatabaseNewerError
+
+        known = migration_names(self.dialect)
+        folder = resources.files("qa_engine.adapters") / "migrations"
+        if self.dialect == POSTGRES:
+            folder = folder / "postgres"
+        with self._lock, self._migration_lock():
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)"
             )
             applied = {r[0] for r in self._conn.execute("SELECT name FROM schema_migrations")}
-            folder = resources.files("qa_engine.adapters") / "migrations"
-            for item in sorted(folder.iterdir(), key=lambda p: p.name):
-                if not item.name.endswith(".sql") or item.name in applied:
+            newer = sorted(applied - set(known))
+            if newer:
+                row = self._conn.execute(
+                    "SELECT version FROM program_versions ORDER BY last_opened_at DESC LIMIT 1"
+                ).fetchone()
+                raise DatabaseNewerError(newer, row[0] if row else None)
+            for name in known:
+                if name in applied:
                     continue
-                self._conn.executescript(
-                    "BEGIN;"
-                    + item.read_text("utf-8")
-                    + f"\nINSERT INTO schema_migrations VALUES ('{item.name}');COMMIT;"
+                self._conn.run_script(
+                    (folder / name).read_text("utf-8")
+                    + f"\nINSERT INTO schema_migrations VALUES ('{name}');"
                 )
 
     # Lotes ---------------------------------------------------------------
@@ -122,13 +179,30 @@ class SqliteRepository:
         root: Path,
         created_at: str,
         source: str = "upload",
+        *,
+        station_id: str | None = None,
+        worker: str | None = None,
     ) -> None:
-        """Registra um lote na fila."""
+        """Registra um lote na fila.
+
+        Com ``worker``, o lote já nasce deste processo do motor (sinal de vida agora):
+        nenhuma outra instância o toma como órfão entre a criação e a análise.
+        """
         with self._tx() as c:
             c.execute(
-                "INSERT INTO batches (id, name, profile_id, status, created_at, root, source) "
-                "VALUES (?, ?, ?, 'queued', ?, ?, ?)",
-                (batch_id, name, profile_id, created_at, str(root), source),
+                "INSERT INTO batches (id, name, profile_id, status, created_at, root, source,"
+                " station_id, worker, heartbeat_at) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)",
+                (
+                    batch_id,
+                    name,
+                    profile_id,
+                    created_at,
+                    str(root),
+                    source,
+                    station_id,
+                    worker,
+                    created_at if worker else None,
+                ),
             )
 
     def set_stage(self, batch_id: str, stage: str | None) -> None:
@@ -201,7 +275,7 @@ class SqliteRepository:
                     ),
                 )
             c.executemany(
-                "INSERT OR IGNORE INTO pages VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 [
                     (
                         p["id"],
@@ -217,7 +291,7 @@ class SqliteRepository:
             self._replace_findings(c, batch_id, report["findings"])
 
     def _replace_findings(
-        self, c: sqlite3.Connection, batch_id: str, findings: list[Mapping[str, Any]]
+        self, c: Database, batch_id: str, findings: list[Mapping[str, Any]]
     ) -> None:
         c.execute("DELETE FROM findings WHERE batch_id = ?", (batch_id,))
         c.executemany(
@@ -765,6 +839,7 @@ class SqliteRepository:
         out = []
         for r in rows:
             item = dict(r)
+            item.pop("rowid", None)  # no PostgreSQL a ordem de inserção é uma coluna
             raw = item.pop("holder_json")
             item["holder"] = json.loads(raw) if raw else None
             out.append(item)
@@ -885,8 +960,8 @@ class SqliteRepository:
         """Grava um registro de diagnóstico (repetido pelo mesmo ``id`` é ignorado)."""
         with self._tx() as c:
             c.execute(
-                "INSERT OR IGNORE INTO diagnostics (id, signature, at, record_json) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO diagnostics (id, signature, at, record_json) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 (
                     record["id"],
                     record["signature"],
@@ -952,6 +1027,134 @@ class SqliteRepository:
                 (json.dumps(finding, ensure_ascii=False), finding["id"]),
             )
 
+    # Trabalho de fundo com várias instâncias (ADR-0034) ----------------------------
+
+    def lease_batch(self, batch_id: str, worker: str, at: str) -> None:
+        """Marca o lote como deste processo do motor (análise na fila ou rodando)."""
+        with self._tx() as c:
+            c.execute(
+                "UPDATE batches SET worker = ?, heartbeat_at = ? WHERE id = ?",
+                (worker, at, batch_id),
+            )
+
+    def heartbeat(self, worker: str, at: str) -> int:
+        """Renova o sinal de vida dos lotes e operações deste processo ainda não terminados."""
+        with self._tx() as c:
+            batches = c.execute(
+                "UPDATE batches SET heartbeat_at = ? WHERE worker = ?"
+                " AND status IN ('queued', 'processing')",
+                (at, worker),
+            ).rowcount
+            c.execute(
+                "UPDATE operations SET heartbeat_at = ? WHERE worker = ?"
+                " AND status IN ('queued', 'running')",
+                (at, worker),
+            )
+        return int(batches)
+
+    def release_leases(self, worker: str) -> None:
+        """Ao parar: solta o que não terminou, para outra instância retomar já."""
+        with self._tx() as c:
+            c.execute(
+                "UPDATE batches SET heartbeat_at = NULL WHERE worker = ?"
+                " AND status IN ('queued', 'processing')",
+                (worker,),
+            )
+            c.execute(
+                "UPDATE operations SET heartbeat_at = NULL WHERE worker = ?"
+                " AND status IN ('queued', 'running')",
+                (worker,),
+            )
+
+    def orphan_batches(self, cutoff_iso: str) -> list[str]:
+        """Lotes na fila ou em análise sem sinal de vida desde ``cutoff_iso``."""
+        rows = self._all(
+            "SELECT id FROM batches WHERE status IN ('queued', 'processing')"
+            " AND (heartbeat_at IS NULL OR heartbeat_at < ?) ORDER BY created_at",
+            (cutoff_iso,),
+        )
+        return [str(r[0]) for r in rows]
+
+    def claim_batch(self, batch_id: str, worker: str, at: str, cutoff_iso: str) -> bool:
+        """Assume um lote órfão; falso se outra instância chegou antes."""
+        with self._tx() as c:
+            claimed = c.execute(
+                "UPDATE batches SET worker = ?, heartbeat_at = ? WHERE id = ?"
+                " AND status IN ('queued', 'processing')"
+                " AND (heartbeat_at IS NULL OR heartbeat_at < ?)",
+                (worker, at, batch_id, cutoff_iso),
+            ).rowcount
+        return bool(claimed)
+
+    def batch_station(self, batch_id: str) -> str | None:
+        """Estação escolhida ao abrir o lote."""
+        row = self._one("SELECT station_id FROM batches WHERE id = ?", (batch_id,))
+        return row[0] if row and row[0] else None
+
+    def lease_operation(self, operation_id: str, worker: str, at: str) -> None:
+        """Marca a operação em lote como deste processo do motor."""
+        with self._tx() as c:
+            c.execute(
+                "UPDATE operations SET worker = ?, heartbeat_at = ? WHERE id = ?",
+                (worker, at, operation_id),
+            )
+
+    def fail_orphan_operations(self, cutoff_iso: str, at: str, error: str) -> list[str]:
+        """Operações em lote interrompidas (sem sinal de vida): viram ``failed``.
+
+        O que já foi decidido fica e se desfaz em lote como sempre.
+        """
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT id FROM operations WHERE status IN ('queued', 'running')"
+                " AND (heartbeat_at IS NULL OR heartbeat_at < ?)",
+                (cutoff_iso,),
+            ).fetchall()
+            ids = [str(r[0]) for r in rows]
+            for operation_id in ids:
+                c.execute(
+                    "UPDATE operations SET status = 'failed', error = ?, finished_at = ?"
+                    " WHERE id = ? AND status IN ('queued', 'running')",
+                    (error, at, operation_id),
+                )
+        return ids
+
+    # Trava por caixa no banco central (porta BoxLockStore) ----------------------
+
+    def lock_row(self, box: str) -> str | None:
+        """Trava atual da caixa, em JSON."""
+        row = self._one("SELECT lock_json FROM box_lock_store WHERE box = ?", (box,))
+        return str(row[0]) if row else None
+
+    def lock_create(self, box: str, lock_json: str, at: str) -> bool:
+        """Cria a trava; falso se já existe (criação exclusiva)."""
+        with self._tx() as c:
+            created = c.execute(
+                "INSERT INTO box_lock_store (box, lock_json, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT DO NOTHING",
+                (box, lock_json, at),
+            ).rowcount
+        return bool(created)
+
+    def lock_write(self, box: str, lock_json: str, at: str) -> None:
+        """Grava (renova ou assume) a trava."""
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO box_lock_store (box, lock_json, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (box) DO UPDATE SET lock_json = excluded.lock_json,"
+                " updated_at = excluded.updated_at",
+                (box, lock_json, at),
+            )
+
+    def lock_remove(self, box: str) -> None:
+        """Apaga a trava."""
+        with self._tx() as c:
+            c.execute("DELETE FROM box_lock_store WHERE box = ?", (box,))
+
+    def ping(self) -> None:
+        """Confere que o banco responde (prontidão do motor)."""
+        self._one("SELECT 1")
+
     def decision_log(self, batch_id: str) -> list[dict[str, Any]]:
         """Histórico de decisões do lote, na ordem em que foram registradas."""
         rows = self._all(
@@ -962,7 +1165,7 @@ class SqliteRepository:
         return [dict(r) for r in rows]
 
 
-def _batch(row: sqlite3.Row) -> BatchRow:
+def _batch(row: Any) -> BatchRow:
     return BatchRow(
         id=row["id"],
         name=row["name"],
@@ -980,7 +1183,7 @@ def _batch(row: sqlite3.Row) -> BatchRow:
     )
 
 
-def _operation(row: sqlite3.Row) -> dict[str, Any]:
+def _operation(row: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": row["id"],
         "batch_id": row["batch_id"],
@@ -1002,3 +1205,26 @@ def _operation(row: sqlite3.Row) -> dict[str, Any]:
     if row["undo_json"]:
         data["undo"] = json.loads(row["undo_json"])
     return data
+
+
+class SqliteRepository(SqlRepository):
+    """Repositório num arquivo SQLite (desenvolvimento, linha de comando, servidor único)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(SqliteDatabase(path))
+
+
+class PostgresRepository(SqlRepository):
+    """Repositório no PostgreSQL (Cloud SQL), compartilhado por todas as instâncias."""
+
+    def __init__(self, url: str, password: str | None = None) -> None:
+        self.target = PostgresTarget.parse(url, password)
+        super().__init__(PostgresDatabase(self.target))
+
+
+def open_repository(settings: Settings) -> SqlRepository:
+    """O banco da configuração: PostgreSQL com ``database_url``; senão SQLite em ``data_dir``."""
+    if settings.database_url:
+        return PostgresRepository(settings.database_url, settings.database_password)
+    return SqliteRepository(settings.data_dir / DB_FILE)

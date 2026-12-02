@@ -1,9 +1,14 @@
 # Backup do banco
 
 Decisões, auditoria, numeração digitada, histórico de configuração e de travas vivem no
-SQLite do motor (`data_dir/qa.sqlite3`). Se o servidor ou o disco pifar, eles
-sumiriam. No modo `server`, o motor copia o banco para `backup_dir` (uma pasta
-compartilhada ou, no Google Cloud, um bucket montado).
+banco do motor. Esta página é o backup do **SQLite** (`data_dir/qa.sqlite3`): se o
+servidor ou o disco pifar, os dados sumiriam, então no modo `server` o motor copia o
+banco para `backup_dir`.
+
+Com **PostgreSQL** (Cloud SQL) a cópia do motor fica desligada: o Cloud SQL faz backup
+automático diário (30 guardados), guarda o log de transações para voltar a qualquer
+minuto dos últimos 7 dias, e a entrega contínua faz um backup antes de cada implantação
+([operação no Google Cloud](../operacao/google-cloud.md#restaurar-o-banco)).
 
 ## Quando
 

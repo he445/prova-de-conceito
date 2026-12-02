@@ -58,6 +58,7 @@ nav:
       - Diagnóstico: operacao/diagnostico.md
       - Coleta e relatório do beta: operacao/beta.md
       - Gestão: operacao/gestao.md
+      - Operação no Google Cloud: operacao/google-cloud.md
   - Arquitetura:
       - arquitetura/index.md
       - Diagramas C4: arquitetura/c4.md
@@ -95,6 +96,8 @@ nav:
           - "0031 Aprovar tudo como operação em lote": adr/0031-aprovar-tudo-como-operacao-em-lote.md
           - "0032 Web app com as funções do programa": adr/0032-web-app-com-as-funcoes-do-programa.md
           - "0033 Preparação para o Google Cloud": adr/0033-preparacao-para-o-google-cloud.md
+          - "0034 Cloud SQL, Cloud Storage e várias instâncias": adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md
+          - "0035 Terraform e entrega contínua": adr/0035-terraform-e-entrega-continua.md
           - Modelo: adr/0000-template.md
   - Especificações:
       - especificacoes/index.md

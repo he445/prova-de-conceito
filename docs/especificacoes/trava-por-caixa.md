@@ -83,10 +83,17 @@ Assumir grava a nova trava com `taken_over_from` e registra o fato em três luga
   marca a caixa como **perdida** (`lost`, com quem assumiu) e mostra o aviso no painel
   do lote. As decisões já tomadas nele continuam no banco.
 
+## No banco central (Cloud SQL)
+
+Com PostgreSQL (`QA_DATABASE_URL`), a trava fica na tabela `box_lock_store` do banco, uma
+linha por caixa, e vale para todas as instâncias do motor; criar usa a chave primária
+(criação exclusiva) e o histórico fica em `box_lock_events`. Não há pasta de travas nem
+aviso de trava local ([ADR-0034](../adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md)).
+
 ## Sem pasta compartilhada
 
-Sem `reports_dir`, as travas ficam em `<data_dir>/travas` e valem só nesta instância; o
-painel do lote avisa (com uma instância só, como hoje no Google Cloud, isso basta). Com a pasta configurada mas fora do ar, a trava também é gravada
+Com SQLite e sem `reports_dir`, as travas ficam em `<data_dir>/travas` e valem só nesta
+instância; o painel do lote avisa. Com a pasta configurada mas fora do ar, a trava também é gravada
 aqui; quando a pasta volta, a renovação a passa para a pasta compartilhada (ou marca a
 caixa como perdida, se outra pessoa a travou nesse meio-tempo).
 

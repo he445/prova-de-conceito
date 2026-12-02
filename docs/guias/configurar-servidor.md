@@ -83,16 +83,34 @@ Sem elas o motor funciona, e cada coisa fica na pasta de dados (`QA_DATA_DIR`).
   comando mostra o token uma vez e o hash; publique o hash em `QA_ADMIN_TOKEN_HASH` ou no
   arquivo da máquina (`qa admin token --config <arquivo>` grava direto nele).
 
-## Um motor por pasta de dados
+## Banco
 
-O banco é SQLite. No modo `server` o motor trava a pasta de dados ao subir; um segundo
-motor na mesma pasta não abre. No Cloud Run, isso quer dizer no máximo uma instância
-([ADR-0033](../adr/0033-preparacao-para-o-google-cloud.md)).
+| Configuração | Banco | Instâncias |
+| --- | --- | --- |
+| Sem `QA_DATABASE_URL` | SQLite em `QA_DATA_DIR/qa.sqlite3` | Uma: no modo `server` o motor trava a pasta de dados (`instance.lock`) e um segundo motor na mesma pasta não abre |
+| `QA_DATABASE_URL=postgresql://...` | PostgreSQL (no Google Cloud, Cloud SQL) | Várias: decisões, travas por caixa e trabalhos de fundo ficam no banco, e a análise de uma instância que parou é retomada por outra ([ADR-0034](../adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md)) |
+
+A URL não leva a senha; a senha vem de `QA_DATABASE_PASSWORD` (no Google Cloud, do Secret
+Manager). Formatos aceitos:
+
+```text
+postgresql://qa@/qa?host=/cloudsql/PROJETO:REGIÃO:INSTÂNCIA     # conexão nativa do Cloud Run
+postgresql://qa@db.interno:5432/qa?sslmode=require             # TCP com TLS
+```
+
+As migrações rodam sozinhas ao subir, uma instância por vez. `GET /ready` só responde 200
+com o banco respondendo: use como sonda de inicialização. `GET /health` é a sonda de vida
+e não depende do banco. Com PostgreSQL a cópia diária do motor fica desligada: o backup é
+o do próprio banco (no Cloud SQL, automático, com recuperação até o minuto).
+
+Para rodar localmente igual à nuvem: `docker compose -f deploy/compose.yaml up --build`
+(motor no modo `server` com PostgreSQL).
 
 ## Nome da instância
 
 Relatórios por caixa, travas e Gestão registram onde a conferência foi feita:
-`QA_INSTANCE_NAME`; no Cloud Run, a revisão (`K_REVISION`); senão, o nome do servidor.
+`QA_INSTANCE_NAME`; no Cloud Run, o nome do serviço (`K_SERVICE`, o mesmo em todas as
+instâncias e revisões); senão, o nome do servidor.
 
 ## Log
 

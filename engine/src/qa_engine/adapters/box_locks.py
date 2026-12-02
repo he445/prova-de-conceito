@@ -1,4 +1,4 @@
-"""Travas por caixa numa pasta: um arquivo ``<caixa>.lock`` por caixa em conferência.
+"""Travas por caixa: numa pasta (um arquivo ``<caixa>.lock`` por caixa) ou no banco.
 
 Com ``reports_dir`` configurado, a pasta é ``<reports_dir>/travas`` e vale para todas as
 máquinas; sem ela, ``<data_dir>/travas`` e vale só neste computador. Criar usa abertura
@@ -13,7 +13,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from qa_engine.ports import BoxLock
 
@@ -101,3 +101,52 @@ class FolderBoxLocks:
         self.folder.mkdir(parents=True, exist_ok=True)
         with (self.folder / HISTORY_FILE).open("a", encoding="utf-8") as out:
             out.write(json.dumps(dict(event), ensure_ascii=False) + "\n")
+
+
+class _LockRows(Protocol):
+    def lock_row(self, box: str) -> str | None: ...
+    def lock_create(self, box: str, lock_json: str, at: str) -> bool: ...
+    def lock_write(self, box: str, lock_json: str, at: str) -> None: ...
+    def lock_remove(self, box: str) -> None: ...
+
+
+class SqlBoxLocks:
+    """Porta ``BoxLockStore`` no banco central (PostgreSQL no Google Cloud; ADR-0034).
+
+    Todas as instâncias do motor leem a mesma tabela: a trava vale para todas, sem pasta
+    compartilhada. Criar usa a chave primária (criação exclusiva); o histórico já fica na
+    tabela ``box_lock_events``, gravada pelo caso de uso.
+    """
+
+    shared = True
+
+    def __init__(self, repo: _LockRows) -> None:
+        self.repo = repo
+
+    def read(self, box: str) -> BoxLock | None:
+        """Trava atual; linha ilegível conta como sem trava."""
+        raw = self.repo.lock_row(box)
+        if raw is None:
+            return None
+        try:
+            return _from_json(json.loads(raw))
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def create(self, lock: BoxLock) -> bool:
+        """Cria só se não existir."""
+        text = json.dumps(lock_json(lock), ensure_ascii=False)
+        return self.repo.lock_create(lock.box, text, lock.renewed_at)
+
+    def write(self, lock: BoxLock) -> None:
+        """Grava por cima (renovar ou assumir)."""
+        self.repo.lock_write(
+            lock.box, json.dumps(lock_json(lock), ensure_ascii=False), lock.renewed_at
+        )
+
+    def remove(self, box: str) -> None:
+        """Apaga a trava; já apagada não é erro."""
+        self.repo.lock_remove(box)
+
+    def log(self, event: Mapping[str, Any]) -> None:
+        """Nada a fazer: o caso de uso já grava cada fato em ``box_lock_events``."""

@@ -41,10 +41,20 @@ docker run -p 8000:8000 -v qa-dados:/data -v /srv/lotes:/mnt/lotes:ro \
   -e QA_MODE=server -e QA_ALLOWED_ROOTS=/mnt/lotes -e QA_API_TOKEN=troque-isto qa-digitalizacao
 ```
 
+Igual à nuvem, com PostgreSQL: `docker compose -f deploy/compose.yaml up --build`.
 Modos e variáveis: [Configurar o servidor](docs/guias/configurar-servidor.md).
-Google Cloud (Cloud Build, Artifact Registry, Cloud Run, Secret Manager, buckets):
-[Publicar no Google Cloud](docs/guias/google-cloud.md) e
-[ADR-0033](docs/adr/0033-preparacao-para-o-google-cloud.md).
+
+## Google Cloud
+
+Cloud Run (1 a 4 instâncias) + Cloud SQL para PostgreSQL + Cloud Storage + Secret
+Manager, tudo em Terraform (`deploy/gcp/terraform`), com implantação automática a cada
+push na `main` depois da CI verde (GitHub Actions por Workload Identity, sem chave).
+
+- [Publicar no Google Cloud](docs/guias/google-cloud.md): do projeto vazio ao ar
+- [Operação no Google Cloud](docs/operacao/google-cloud.md): voltar de versão, restaurar
+  o banco, alertas, segredos, escala
+- Decisões: [ADR-0034](docs/adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md) e
+  [ADR-0035](docs/adr/0035-terraform-e-entrega-continua.md)
 
 ## Estrutura
 
@@ -55,7 +65,7 @@ engine/         motor de referência em Python (API, linha de comando)
 ui/             interface web (React + TypeScript + Vite)
 profiles/       perfis de cliente
 tools/          base sintética, medição de acerto, modelos e ferramentas de documentação
-deploy/         imagem Docker e manifestos do Google Cloud (deploy/gcp)
+deploy/         imagem Docker, compose local e Google Cloud (deploy/gcp: Terraform, Cloud Build)
 docs/           documentação (site MkDocs)
 ```
 

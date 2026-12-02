@@ -184,7 +184,7 @@ def test_repository_is_thread_safe(tmp_path: Path) -> None:
     """Regressão: leituras simultâneas da API quebravam com InterfaceError."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from qa_engine.adapters.sqlite import SqliteRepository
+    from qa_engine.adapters.repository import SqliteRepository
 
     repo = SqliteRepository(tmp_path / "x.sqlite3")
     repo.create_batch("b", "lote", "demo", tmp_path, "2026-11-05T00:00:00Z")

@@ -85,15 +85,21 @@ A análise sobe de nível: primeiro cada página, depois cada documento, depois 
 
 **Web app** (ADR-0032): uma imagem Docker (`deploy/Dockerfile`) com o motor, a interface
 compilada servida na mesma origem, os modelos e um lote de demonstração (ADR-0010). O
-modo vem de `QA_MODE`: `cloud` (demonstração) ou `server` (uso de verdade). No modo
-`server`, um motor por pasta de dados.
+modo vem de `QA_MODE`: `cloud` (demonstração) ou `server` (uso de verdade).
 
-**Google Cloud** (ADR-0033): a imagem vai para o Artifact Registry pelo Cloud Build
-(`deploy/gcp/cloudbuild.yaml`) e roda no Cloud Run (demonstração) ou numa VM do Compute
-Engine com disco persistente (uso de verdade), com lotes, relatórios e cópias em buckets
-montados e segredos no Secret Manager. Passo a passo em
-[Publicar no Google Cloud](../guias/google-cloud.md) e
-[Publicar a demonstração](../guias/publicar-demonstracao.md).
+**Banco:** SQLite em `data_dir` (desenvolvimento, linha de comando, servidor único, um
+motor por pasta) ou PostgreSQL com `QA_DATABASE_URL` (Cloud SQL, várias instâncias). O
+mesmo repositório e o mesmo SQL servem os dois (ADR-0034).
+
+**Google Cloud** (ADR-0034, ADR-0035): Cloud Run com 1 a 4 instâncias, Cloud SQL para
+PostgreSQL, buckets do Cloud Storage montados (dados, lotes, relatórios, saída), Secret
+Manager, Artifact Registry e alertas no Monitoring, tudo em Terraform
+(`deploy/gcp/terraform`). Cada push na `main` com a CI verde implanta pela federação de
+identidade do GitHub, com backup do banco antes e revisão nova conferida antes de receber
+tráfego. Trabalhos de fundo têm dono e sinal de vida no banco: a análise de uma instância
+que parou é retomada por outra. Passo a passo em
+[Publicar no Google Cloud](../guias/google-cloud.md); operação em
+[Operação no Google Cloud](../operacao/google-cloud.md); [diagrama](c4.md#implantação-no-google-cloud).
 
 ## 8. Conceitos transversais
 

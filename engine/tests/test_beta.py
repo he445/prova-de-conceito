@@ -14,7 +14,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from qa_engine.adapters.sqlite import SqliteRepository
+from qa_engine.adapters.repository import SqliteRepository
 from qa_engine.application.beta import batch_metrics, beta_report
 from qa_engine.application.contracts import validate
 from qa_engine.entrypoints.cli.main import main as cli
@@ -166,6 +166,7 @@ def analyzed(client: TestClient, batch: Path) -> dict[str, Any]:
     return report
 
 
+@pytest.mark.sqlite_only
 def test_confirmations_become_local_examples_and_the_report_reads_them(
     client: TestClient, small_batch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

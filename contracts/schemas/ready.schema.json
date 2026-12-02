@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ready.schema.json",
+  "title": "Ready",
+  "description": "Prontidão do motor: o banco responde. Sonda de inicialização do Cloud Run e do balanceador.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "database"],
+  "properties": {
+    "status": {
+      "enum": ["ok", "unavailable"]
+    },
+    "database": {
+      "enum": ["sqlite", "postgresql"],
+      "description": "Banco em uso: SQLite em data_dir (um motor só) ou PostgreSQL (Cloud SQL, várias instâncias)."
+    }
+  }
+}

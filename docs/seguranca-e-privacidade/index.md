@@ -23,6 +23,14 @@ projeto do Google Cloud aprovado para isso, com os dados no Brasil
 - Com `QA_API_TOKEN` definido, as rotas da API exigem `Authorization: Bearer <token>`.
   Sem ele, a API fica aberta: só para desenvolvimento local e para a demonstração com
   dados sintéticos (ADR-0010).
+- **Google Cloud** ([ADR-0035](../adr/0035-terraform-e-entrega-continua.md)): contas de
+  serviço com o mínimo de permissão (o motor lê só os seus segredos e buckets; a
+  implantação publica imagem, cria revisão e faz backup por um papel com quatro
+  permissões); implantação pela federação de identidade do GitHub, sem chave de conta de
+  serviço em lugar nenhum, aceita só deste repositório e da `main`; segredos no Secret
+  Manager replicados só na região; Cloud SQL sem rede autorizada, só conexões cifradas,
+  pela conexão nativa do Cloud Run; buckets com acesso público bloqueado; tudo em
+  `southamerica-east1`. Dados cifrados em repouso pelo Google por padrão.
 - **Modo server:** token de acesso obrigatório na prática (`QA_API_TOKEN`, no Google
   Cloud vindo do Secret Manager), serviço publicado só para a rede da empresa ou atrás de
   IAP, e abrir lote por pasta só dentro de `allowed_roots` (sem elas, desligado).

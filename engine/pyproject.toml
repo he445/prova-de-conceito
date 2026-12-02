@@ -18,6 +18,7 @@ dependencies = [
     "onnxruntime>=1.20",
     "tokenizers>=0.20",
     "reportlab>=4.2,<5",
+    "pg8000>=1.31",
 ]
 
 [project.scripts]
@@ -43,7 +44,10 @@ packages = ["src/qa_engine"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-markers = ["conformance: suíte de conformidade (gera o lote core na primeira execução, ~20 s)"]
+markers = [
+    "conformance: suíte de conformidade (gera o lote core na primeira execução, ~20 s)",
+    "sqlite_only: arquivo SQLite em si (cópia, restauração, volta de versão); pulado com QA_TEST_DATABASE_URL",
+]
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`:DeprecationWarning"]
 
 [tool.ruff]
@@ -74,5 +78,5 @@ follow_imports = "skip"
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["pypdfium2.*", "jsonschema.*", "onnxruntime", "onnxruntime.*", "reportlab.*"]
+module = ["pypdfium2.*", "jsonschema.*", "onnxruntime", "onnxruntime.*", "reportlab.*", "pg8000", "pg8000.*"]
 ignore_missing_imports = true

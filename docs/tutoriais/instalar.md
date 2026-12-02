@@ -36,6 +36,8 @@ modos, camadas e arquivo em [Configurar o servidor](../guias/configurar-servidor
 | `QA_ADMIN_TOKEN_HASH` | vazio | Hash de `qa admin token`: liga Diagnóstico e ajustes de perfil |
 | `QA_CONFIG_FILE` | vazio | Arquivo TOML da máquina (no Google Cloud, um segredo montado) |
 | `QA_LOG_FORMAT` | `text` (`json` no Cloud Run) | `json` gera log estruturado para o Cloud Logging |
+| `QA_DATABASE_URL` | vazio (SQLite em `QA_DATA_DIR`) | PostgreSQL (Cloud SQL), sem a senha; liga várias instâncias |
+| `QA_DATABASE_PASSWORD` | vazio | Senha do PostgreSQL (Secret Manager) |
 | `QA_API_TOKEN` | vazio (sem token) | Liga o token: as rotas da API exigem `Authorization: Bearer` e a interface passa a pedi-lo |
 | `QA_CORS_ORIGINS` | vazio | Domínios da interface publicada noutro endereço, separados por vírgula (barra no fim é tolerada) |
 | `QA_UI_DIR` | vazio | Interface compilada para servir na mesma origem (na imagem: `/app/ui`) |
@@ -106,6 +108,13 @@ docker run -p 8000:8000 -v qa-dados:/data -v /srv/lotes:/mnt/lotes:ro \
 ```
 
 A imagem já leva os modelos (`--build-arg WITH_MODELS=false` para uma imagem sem eles).
+
+Igual à nuvem, com PostgreSQL no lugar do Cloud SQL:
+
+```bash
+docker compose -f deploy/compose.yaml up --build   # http://localhost:8000, token troque-isto
+```
+
 No Google Cloud: [Publicar no Google Cloud](../guias/google-cloud.md).
 
 ## Testes e qualidade
@@ -114,5 +123,7 @@ No Google Cloud: [Publicar no Google Cloud](../guias/google-cloud.md).
 cd engine
 uv run pytest                     # inclui a suíte de conformidade (~1 min)
 uv run pytest -m "not conformance"
+# A suíte inteira contra PostgreSQL (um banco novo por teste):
+QA_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```

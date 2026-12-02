@@ -125,6 +125,8 @@ def settings_from_values(values: Mapping[str, Any]) -> Settings:
         data_dir=data_dir,
         profiles_dir=profiles_dir,
         api_token=values.get("api_token") or None,
+        database_url=values.get("database_url") or None,
+        database_password=values.get("database_password") or None,
         cors_origins=tuple(values.get("cors_origins") or ()),
         retention_hours=float(values["retention_days"]) * 24.0,
         max_upload_mb=int(values.get("max_upload_mb", 2048)),

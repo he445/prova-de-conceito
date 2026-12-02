@@ -60,8 +60,16 @@ const { conferirCaixaDeExemplo } = require("./manual-flow.cjs");
   await page.waitForURL(/#\/batches\/[0-9a-f-]+$/, { timeout: 30_000 });
   await page.getByRole("link", { name: "Relatório" }).waitFor({ timeout: 120_000 });
   await page.getByText(/Veredito|Aprovado|Reprovado/).first().waitFor({ timeout: 120_000 });
-  // Sem pasta compartilhada de relatórios, a trava da caixa vale só nesta instância.
-  await page.getByText("A trava da caixa vale só nesta instância do motor").waitFor({ timeout: 30_000 });
+  // Trava por caixa: com SQLite e sem pasta compartilhada, vale só nesta instância (o painel
+  // avisa); com PostgreSQL (Cloud SQL), vale para todas e não há aviso.
+  const ready = await (await fetch(new URL("ready", url))).json();
+  const localOnly = page.getByText("A trava da caixa vale só nesta instância do motor");
+  if (ready.database === "sqlite") {
+    await localOnly.waitFor({ timeout: 30_000 });
+  } else {
+    await page.waitForTimeout(2000);
+    if (await localOnly.count()) throw new Error("aviso de trava local com banco central");
+  }
   // Revisão: girar a página pelo teclado (E = 90° à direita) vira decisão auditada.
   await page.getByRole("link", { name: "Revisão" }).click();
   const rotateHeading = page.getByRole("heading", { name: "Girar a página" });

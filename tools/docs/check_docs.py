@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 # A sigla é montada aqui para que este arquivo não acuse a si mesmo.
 FORBIDDEN = re.compile(r"\b" + "A" + "DD" + r"\b")
 # Em SQL a mesma palavra é comando (ALTER TABLE ...), e migração publicada não se edita.
-SKIP_FORBIDDEN = re.compile(r"(/migrations/[^/]+\.sql|uv\.lock|package-lock\.json)$")
+SKIP_FORBIDDEN = re.compile(r"(/migrations/(?:postgres/)?[^/]+\.sql|uv\.lock|package-lock\.json)$")
 LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)#\s]+)")
 ROOT_MARKDOWN = {"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE.md"}
 TEXT_SUFFIXES = {

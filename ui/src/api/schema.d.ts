@@ -28,6 +28,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prontidão (o banco responde)
+         * @description Público. 200 quando o banco responde; 503 quando não. É a sonda de inicialização
+         *     do Cloud Run: uma revisão nova só recebe tráfego depois de conectar ao Cloud SQL e
+         *     aplicar as migrações. `/health` continua sendo a sonda de vida (não depende do
+         *     banco, para uma falha do banco não reiniciar todas as instâncias).
+         *
+         */
+        get: operations["getReady"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -989,6 +1013,19 @@ export interface components {
             admin?: boolean;
         };
         /**
+         * Ready
+         * @description Prontidão do motor: o banco responde. Sonda de inicialização do Cloud Run e do balanceador.
+         */
+        "ready.schema": {
+            /** @enum {unknown} */
+            status: "ok" | "unavailable";
+            /**
+             * @description Banco em uso: SQLite em data_dir (um motor só) ou PostgreSQL (Cloud SQL, várias instâncias).
+             * @enum {unknown}
+             */
+            database: "sqlite" | "postgresql";
+        };
+        /**
          * Settings
          * @description Configuração do servidor: pastas, recursos e acesso. Descreve o servidor, não o padrão de qualidade (esse fica no perfil). Camadas, da mais fraca para a mais forte: padrões embutidos, arquivo da máquina (QA_CONFIG_FILE, opcional; no Google Cloud, um segredo montado como arquivo) e variáveis QA_*. Cada camada é validada sozinha; valor inválido impede o motor de subir.
          */
@@ -1005,6 +1042,16 @@ export interface components {
             max_memory_mb: "auto" | number;
             /** @description Banco SQLite, miniaturas, cópias corrigidas e log. Padrão: `./data`. Variável: QA_DATA_DIR. */
             data_dir?: string;
+            /**
+             * @description Banco PostgreSQL (Cloud SQL), sem a senha: postgresql://usuário@/banco?host=/cloudsql/PROJETO:REGIÃO:INSTÂNCIA (conexão nativa do Cloud Run) ou postgresql://usuário@host:5432/banco?sslmode=require. Vazio = SQLite em data_dir (um motor só). Com ele, várias instâncias do motor compartilham decisões, travas e trabalhos de fundo (ADR-0034). Variável: QA_DATABASE_URL.
+             * @default null
+             */
+            database_url: string | null;
+            /**
+             * @description Senha do banco. Só por variável (no Google Cloud, do Secret Manager); nunca é devolvida pela API. Variável: QA_DATABASE_PASSWORD.
+             * @default null
+             */
+            database_password: string | null;
             /** @description Onde vai o lote corrigido gravado em pasta (modo server). Padrão: `saida` dentro de `data_dir`. Variável: QA_OUTPUT_DIR. Vazio = o padrão calculado. */
             output_dir?: string | null;
             /** @description Arquivos temporários de correção. Padrão: `tmp` dentro de `data_dir`. Variável: QA_TEMP_DIR. Vazio = o padrão calculado. */
@@ -2260,6 +2307,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["health.schema"];
+                };
+            };
+        };
+    };
+    getReady: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pronto */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ready.schema"];
+                };
+            };
+            /** @description Banco indisponível */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ready.schema"];
                 };
             };
         };

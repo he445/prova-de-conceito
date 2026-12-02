@@ -38,6 +38,23 @@
       "minLength": 1,
       "description": "Banco SQLite, miniaturas, cópias corrigidas e log. Padrão: `./data`. Variável: QA_DATA_DIR."
     },
+    "database_url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^postgres(ql)?://",
+      "description": "Banco PostgreSQL (Cloud SQL), sem a senha: postgresql://usuário@/banco?host=/cloudsql/PROJETO:REGIÃO:INSTÂNCIA (conexão nativa do Cloud Run) ou postgresql://usuário@host:5432/banco?sslmode=require. Vazio = SQLite em data_dir (um motor só). Com ele, várias instâncias do motor compartilham decisões, travas e trabalhos de fundo (ADR-0034). Variável: QA_DATABASE_URL.",
+      "default": null
+    },
+    "database_password": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Senha do banco. Só por variável (no Google Cloud, do Secret Manager); nunca é devolvida pela API. Variável: QA_DATABASE_PASSWORD.",
+      "default": null
+    },
     "output_dir": {
       "type": [
         "string",

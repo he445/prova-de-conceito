@@ -8,6 +8,7 @@ Tipos puros. A combinação das camadas fica no adaptador (porta
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +60,8 @@ class Settings:
         data_dir: banco SQLite, miniaturas, cópias corrigidas e log.
         profiles_dir: perfis YAML.
         api_token: token exigido em ``Authorization: Bearer``; vazio desliga a autenticação.
+        database_url: PostgreSQL (Cloud SQL), sem a senha; vazio = SQLite em ``data_dir``.
+        database_password: senha do PostgreSQL (Secret Manager); nunca devolvida.
         cors_origins: origens de interface aceitas quando ela é publicada noutro endereço.
         retention_hours: lotes enviados e cópias são apagados depois disso.
         max_upload_mb: limite do envio pelo navegador.
@@ -108,6 +111,8 @@ class Settings:
     log_level: str = "info"
     mode: str = "cloud"
     trusted_hosts: tuple[str, ...] = ()
+    database_url: str | None = None
+    database_password: str | None = None
 
     @property
     def output_root(self) -> Path:
@@ -154,6 +159,12 @@ class ResolvedSettings:
         """Formato de ``settings-view.schema.json`` (o token nunca é devolvido)."""
         values = dict(self.values)
         values["api_token"] = None
+        values["database_password"] = None
+        if values.get("database_url"):
+            # Senha escrita na própria URL também não sai.
+            values["database_url"] = re.sub(
+                r"(://[^:/@]+):[^@]*@", r"\1:***@", values["database_url"]
+            )
         if values.get("admin_token_hash"):
             values["admin_token_hash"] = None  # nunca devolvido: só se diz que existe
         return {

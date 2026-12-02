@@ -16,6 +16,8 @@
 | Conformidade | O lote `core` gerado tem de casar com o gabarito versionado | [Suíte de conformidade](conformidade.md) |
 | Caixa de regressão | 1.000 páginas reais com problemas inseridos: achados por problema, avisos falsos, correções automáticas em página limpa e tempo por página, comparados com a base da versão anterior | [Caixa de regressão](caixa-de-regressao.md) |
 | Interface | Funções puras (fila, atalhos, correções) e cliente HTTP | `ui/src/**/*.test.ts` (Vitest) |
+| PostgreSQL | A suíte inteira contra o adaptador do Cloud SQL, um banco novo por teste; migrações de várias instâncias ao mesmo tempo; trava por caixa entre instâncias; análise retomada por outra instância | `QA_TEST_DATABASE_URL`, job `engine-postgres`, `engine/tests/test_postgres.py`, `engine/tests/test_jobs.py` |
+| Infraestrutura | `terraform fmt` e `terraform validate` | job `terraform` |
 | Ponta a ponta | Fluxo completo no navegador, no celular e no modo server (entrada, configurações, abrir pasta do servidor, revisão, relatório, salvar em pasta, diagnóstico, sequência e o manual do conferente) | `ui/e2e/` (Playwright): `fluxo-completo.cjs`, `celular.cjs`, `servidor.cjs` |
 | Imagem | Saúde, interface na mesma origem e lote de demonstração no contêiner | job `docker` da CI |
 

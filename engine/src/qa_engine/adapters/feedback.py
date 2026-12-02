@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from qa_engine.adapters.sqlite import SqliteRepository
+from qa_engine.adapters.repository import SqlRepository
 from qa_engine.ports import FeedbackExample
 
 FEEDBACK_DIR = "feedback"
@@ -15,7 +15,7 @@ FEEDBACK_DIR = "feedback"
 class SqliteFeedbackStore:
     """``FeedbackStore`` sobre o banco do programa."""
 
-    def __init__(self, repo: SqliteRepository, data_dir: Path) -> None:
+    def __init__(self, repo: SqlRepository, data_dir: Path) -> None:
         self.repo = repo
         self.folder = data_dir / FEEDBACK_DIR
 

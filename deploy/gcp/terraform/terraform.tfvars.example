@@ -1,0 +1,15 @@
+# Copie para terraform.tfvars (fora do git) e ajuste.
+project_id        = "meu-projeto"
+github_repository = "he445/prova-de-conceito"
+alert_email       = "ti@empresa.com.br"
+
+# Opcionais
+# region               = "southamerica-east1"
+# environment          = "producao"
+# billing_account      = "000000-000000-000000"
+# monthly_budget_brl   = 1500
+# admin_token_hash     = "scrypt$16384$8$1$..."   # de: qa admin token
+# db_high_availability = true                     # réplica em outra zona
+# max_instances        = 4
+# public_access        = false                    # só pelo balanceador com IAP
+# ingress              = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"

@@ -39,6 +39,56 @@ jobs:
       - name: Suíte de conformidade
         run: uv run pytest -m conformance
 
+  engine-postgres:
+    name: Motor contra PostgreSQL (o adaptador do Cloud SQL)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: engine
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      QA_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: Fontes da base sintética
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+      - run: uv sync --frozen
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: modelos-${{ hashFiles('models.lock.json') }}
+      - name: Modelos
+        run: uv run python ../tools/models/fetch.py --out ../models
+      - name: Suíte inteira com um banco PostgreSQL novo por teste
+        run: uv run pytest
+
+  terraform:
+    name: Terraform (formato e validação)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: deploy/gcp/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -recursive -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
   ui:
     name: Interface (tipos do contrato, typecheck, testes, build)
     runs-on: ubuntu-24.04
@@ -215,3 +265,14 @@ jobs:
           curl -fsS localhost:8000/ | grep -q '<div id="root">'
           curl -fsS localhost:8000/demo-batches | grep -q lote-demonstracao
           curl -fsS localhost:8000/health | grep -q '"auth_required":false' || { docker logs qa; exit 1; }
+
+  # Entrega contínua: só num push na main, com tudo acima verde e o Google Cloud configurado
+  # (variáveis do repositório; docs/guias/google-cloud.md).
+  deploy:
+    name: Implantar no Google Cloud
+    needs: [engine, engine-postgres, terraform, ui, celular, servidor, contract, docs, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GCP_PROJECT_ID != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

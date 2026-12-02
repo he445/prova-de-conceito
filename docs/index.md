@@ -23,7 +23,7 @@ no Google Cloud) e serve a interface, aberta no navegador
 | --- | --- |
 | [Visão geral](visao-geral/index.md) | O que o sistema faz, o problema que resolve, escopo, [princípios](visao-geral/principios.md) e [casos de borda](visao-geral/casos-de-borda.md) |
 | Tutoriais | [Instalar e rodar](tutoriais/instalar.md) |
-| Guias | [Demonstração](guias/demonstracao.md), [publicar a demonstração](guias/publicar-demonstracao.md), [criar uma regra](guias/criar-detector.md), [portar para outra linguagem](guias/portar-linguagem.md), [desenvolver a interface](guias/desenvolver-interface.md), [configurar o servidor](guias/configurar-servidor.md), [configurar uma estação](guias/configurar-estacao.md), [publicar no Google Cloud](guias/google-cloud.md), [atualizar e voltar de versão](guias/atualizar-e-voltar-versao.md) |
+| Guias | [Demonstração](guias/demonstracao.md), [publicar a demonstração](guias/publicar-demonstracao.md), [criar uma regra](guias/criar-detector.md), [portar para outra linguagem](guias/portar-linguagem.md), [desenvolver a interface](guias/desenvolver-interface.md), [configurar o servidor](guias/configurar-servidor.md), [configurar uma estação](guias/configurar-estacao.md), [publicar no Google Cloud](guias/google-cloud.md), [operação no Google Cloud](operacao/google-cloud.md), [atualizar e voltar de versão](guias/atualizar-e-voltar-versao.md) |
 | [Operação](operacao/index.md) | Manual de quem usa o web app |
 | [Arquitetura](arquitetura/index.md) | Visão arc42, [diagramas C4](arquitetura/c4.md) e decisões ([ADRs](adr/0001-web-app-e-motor-em-servidor.md)) |
 | [Especificações](especificacoes/index.md) | O comportamento exato de cada regra, da sequência, das correções, da pontuação e dos metadados |

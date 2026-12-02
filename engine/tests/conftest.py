@@ -1,11 +1,22 @@
-"""Fixtures compartilhadas: páginas sintéticas pequenas e caminhos do repositório."""
+"""Fixtures compartilhadas: páginas sintéticas pequenas e caminhos do repositório.
+
+Com ``QA_TEST_DATABASE_URL`` (``postgresql://postgres@localhost:5432/postgres``), todo
+motor criado nos testes usa um banco PostgreSQL novo por teste, no lugar do SQLite: a
+mesma suíte prova o adaptador do Cloud SQL (ADR-0034). Testes do arquivo SQLite em si
+(cópia, restauração, volta de versão) levam ``@pytest.mark.sqlite_only``.
+"""
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
 import random
 import sys
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import cv2
 import numpy as np
@@ -28,6 +39,69 @@ A5_150 = (874, 1240)
 @pytest.fixture(scope="session")
 def repo() -> Path:
     return REPO
+
+
+TEST_DATABASE_URL = os.environ.get("QA_TEST_DATABASE_URL")
+"""Servidor PostgreSQL para rodar a suíte contra o adaptador do Cloud SQL."""
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if not TEST_DATABASE_URL:
+        return
+    skip = pytest.mark.skip(reason="só SQLite: arquivo do banco, cópia e volta de versão")
+    for item in items:
+        if "sqlite_only" in item.keywords:
+            item.add_marker(skip)
+
+
+def _admin(url: str) -> object:
+    import pg8000.dbapi
+
+    parts = urlsplit(url)
+    conn = pg8000.dbapi.connect(
+        user=parts.username or "postgres",
+        password=parts.password,
+        host=parts.hostname or "localhost",
+        port=parts.port or 5432,
+        database=parts.path.lstrip("/") or "postgres",
+    )
+    conn.autocommit = True
+    return conn
+
+
+@pytest.fixture
+def database_url() -> Iterator[str | None]:
+    """URL de um banco PostgreSQL novo para este teste (``None`` sem ``QA_TEST_DATABASE_URL``)."""
+    if not TEST_DATABASE_URL:
+        yield None
+        return
+    name = f"qa_test_{uuid.uuid4().hex[:16]}"
+    admin = _admin(TEST_DATABASE_URL)
+    admin.cursor().execute(f'CREATE DATABASE "{name}"')  # type: ignore[attr-defined]
+    parts = urlsplit(TEST_DATABASE_URL)
+    try:
+        yield urlunsplit(parts._replace(path=f"/{name}"))
+    finally:
+        admin.cursor().execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')  # type: ignore[attr-defined]
+        admin.close()  # type: ignore[attr-defined]
+
+
+@pytest.fixture(autouse=True)
+def engines_use_postgres(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Com ``QA_TEST_DATABASE_URL``, cada motor criado no teste usa o PostgreSQL do teste."""
+    if not TEST_DATABASE_URL or "sqlite_only" in request.keywords:
+        return
+    from qa_engine.entrypoints.http import app as http_app
+
+    url = request.getfixturevalue("database_url")
+    original = http_app.Engine.__init__
+
+    def init(self: object, settings: object) -> None:
+        if getattr(settings, "database_url", None) is None:
+            settings = dataclasses.replace(settings, database_url=url)  # type: ignore[type-var]
+        original(self, settings)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(http_app.Engine, "__init__", init)
 
 
 def page_150(seed: int = 1, folio: int = 1) -> NDArray[np.uint8]:

@@ -2,7 +2,7 @@
 
 # Referência da API
 
-Contrato **0.20.0**. A fonte é `contracts/openapi.yaml`, com os
+Contrato **0.21.0**. A fonte é `contracts/openapi.yaml`, com os
 formatos em `contracts/schemas/` (JSON Schema 2020-12), validados pelo Spectral na CI.
 Com o motor no ar, a versão interativa fica em `/docs`.
 
@@ -71,6 +71,7 @@ Erros seguem o RFC 9457 (`application/problem+json`).
 | Rota | Função | Respostas |
 | --- | --- | --- |
 | `GET /health` | Saúde do serviço | 200 |
+| `GET /ready` | Prontidão (o banco responde) | 200, 503 |
 | `GET /settings` | Configuração do servidor, com a origem de cada valor | 200, 401, 404 |
 | `PUT /settings` | Mudar a configuração do usuário | 200, 401, 404, 409, 422 |
 | `POST /diagnostics/client-errors` | Registrar um erro da interface | 204, 401, 422 |

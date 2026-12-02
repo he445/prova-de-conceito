@@ -22,12 +22,16 @@ from qa_engine.adapters.database_backup import (
     take_backup,
 )
 from qa_engine.adapters.instance import InstanceLock
-from qa_engine.adapters.sqlite import SqliteRepository
+from qa_engine.adapters.repository import SqliteRepository
 from qa_engine.entrypoints.cli.main import main as cli
 from qa_engine.entrypoints.http.app import create_app
 from qa_engine.entrypoints.http.settings import Settings
 
 T0 = datetime(2026, 11, 12, 18, 0, tzinfo=UTC)
+
+# O arquivo SQLite em si: cópia, restauração e volta de versão (no Cloud SQL, backup
+# automático e recuperação até o minuto; ADR-0034).
+pytestmark = pytest.mark.sqlite_only
 
 
 def fresh_db(path: Path) -> Path:

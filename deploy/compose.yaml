@@ -1,0 +1,53 @@
+# Ambiente local igual ao do Google Cloud: o motor no modo server com PostgreSQL (no
+# lugar do Cloud SQL) e pastas locais (no lugar dos buckets). docs/guias/configurar-servidor.md
+#   docker compose -f deploy/compose.yaml up --build
+#   http://localhost:8000 · nome qualquer · token: troque-isto
+# Lotes para "Abrir lote": ponha as pastas em deploy/lotes (montada em /mnt/lotes).
+name: qa-digitalizacao
+
+services:
+  banco:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: qa-local
+      POSTGRES_DB: qa
+    volumes:
+      - banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa -d qa"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  motor:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      banco:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      QA_MODE: server
+      QA_DATABASE_URL: postgresql://qa@banco:5432/qa
+      QA_DATABASE_PASSWORD: qa-local
+      QA_API_TOKEN: troque-isto
+      QA_DATA_DIR: /data
+      QA_TEMP_DIR: /tmp/qa
+      QA_ALLOWED_ROOTS: /mnt/lotes
+      QA_REPORTS_DIR: /mnt/relatorios
+      QA_OUTPUT_DIR: /mnt/saida
+      QA_BATCH_SETTLE_SECONDS: "5"
+    volumes:
+      - dados:/data
+      - ./lotes:/mnt/lotes:ro
+      - relatorios:/mnt/relatorios
+      - saida:/mnt/saida
+
+volumes:
+  banco:
+  dados:
+  relatorios:
+  saida:

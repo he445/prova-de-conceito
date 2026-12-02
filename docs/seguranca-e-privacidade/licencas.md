@@ -21,6 +21,7 @@ processo externo, atrás de uma porta. Dependência nova entra no ADR-0004 no me
 | Inferência dos modelos | onnxruntime | MIT |
 | Tokenização do reconhecedor | tokenizers | Apache-2.0 |
 | Armazenamento | SQLite (biblioteca padrão do Python) | Domínio público |
+| PostgreSQL (Cloud SQL) | pg8000 (e scramp, asn1crypto, python-dateutil, tzdata) | BSD-3-Clause (MIT-0, MIT, BSD-3-Clause, Apache-2.0) |
 
 PyMuPDF (AGPL) não é usado.
 

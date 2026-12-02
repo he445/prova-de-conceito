@@ -1,7 +1,7 @@
-# Cloud Build: monta a imagem do web app e publica no Artifact Registry (ADR-0033).
-#   gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
-#     --substitutions=_REGION=southamerica-east1,_REPOSITORY=qa .
-# A implantação (Cloud Run ou VM) é um passo separado: docs/guias/google-cloud.md.
+# Cloud Build: monta a primeira imagem do web app e publica no Artifact Registry, antes
+# de a entrega contínua existir (docs/guias/google-cloud.md, "Primeira imagem"). Depois,
+# quem publica é o GitHub Actions (ADR-0035).
+#   gcloud builds submit --config deploy/gcp/cloudbuild.yaml .
 substitutions:
   _REGION: southamerica-east1
   _REPOSITORY: qa

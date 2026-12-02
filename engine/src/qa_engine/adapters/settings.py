@@ -52,6 +52,8 @@ ENV_KEYS: dict[str, str] = {
     "QA_MAX_UPLOAD_MB": "max_upload_mb",
     "QA_CORS_ORIGINS": "cors_origins",
     "QA_API_TOKEN": "api_token",
+    "QA_DATABASE_URL": "database_url",
+    "QA_DATABASE_PASSWORD": "database_password",
     "QA_ADMIN_TOKEN_HASH": "admin_token_hash",
 }
 """Variável de ambiente → chave. São as mesmas que o motor em servidor sempre leu."""
@@ -186,6 +188,8 @@ def server_defaults() -> dict[str, Any]:
         "max_upload_mb": 2048,
         "cors_origins": [],
         "api_token": None,
+        "database_url": None,
+        "database_password": None,
     }
 
 
@@ -302,9 +306,9 @@ class LayeredSettings:
             SettingsProblem(key, source, "chave travada pelo arquivo da máquina", changes.get(key))
             for key in sorted(touched & current.locked)
         ]
-        if "api_token" in touched:
+        for secret in sorted({"api_token", "database_password"} & touched):
             problems.append(
-                SettingsProblem("api_token", source, "token só por variável ou argumento", None)
+                SettingsProblem(secret, source, "segredo só por variável ou argumento", None)
             )
         user = {k: v for k, v in self._file(self.user_file).items() if k not in reset}
         user.update(changes)

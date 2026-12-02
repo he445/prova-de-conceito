@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from qa_engine import __version__
-from qa_engine.adapters.box_locks import LOCKS_FOLDER, FolderBoxLocks
+from qa_engine.adapters.box_locks import LOCKS_FOLDER, FolderBoxLocks, SqlBoxLocks
 from qa_engine.adapters.box_report_pdf import render_box_report_pdf
 from qa_engine.adapters.corrected_folder import FolderTiffWriter
 from qa_engine.adapters.corrected_zip import ZipTiffWriter
@@ -53,9 +53,9 @@ from qa_engine.adapters.instance import InstanceLock
 from qa_engine.adapters.local_folder import LocalFolderSource, is_within
 from qa_engine.adapters.metadata import PillowMetadataReader
 from qa_engine.adapters.page_versions import FilePageVersionStore
+from qa_engine.adapters.repository import DB_FILE, open_repository
 from qa_engine.adapters.shared_diagnostics import SharedDiagnosticsFolder
 from qa_engine.adapters.shared_reports import SharedReportsFolder
-from qa_engine.adapters.sqlite import SqliteRepository
 from qa_engine.adapters.system import SystemClock, total_memory_mb
 from qa_engine.application.admin import AttemptLimiter, verify_token
 from qa_engine.application.analyze import BatchAnalysis, PageTask, analyze_page, evaluate_page
@@ -141,7 +141,7 @@ from qa_engine.entrypoints.http.uploads import (
     safe_relative,
     strip_common_root,
 )
-from qa_engine.ports import LoadError, SettingsSource
+from qa_engine.ports import BoxLockStore, LoadError, SettingsSource
 
 log = logging.getLogger("qa_engine.http")
 API_PREFIXES = (
@@ -161,6 +161,11 @@ API_PREFIXES = (
 documentação e a interface servida na mesma origem) é público."""
 PUBLIC: set[str] = set()
 """Rotas dentro dos prefixos protegidos que não exigem token (elas próprias conferem)."""
+CLOUD_ROLLBACK_HINT = (
+    "o banco é de uma versão mais nova do motor: volte o serviço para a revisão nova ou "
+    "restaure o Cloud SQL do backup de antes da implantação (docs/operacao/google-cloud.md)"
+)
+"""Mensagem no log quando uma versão anterior encontra o Cloud SQL já migrado."""
 ROLLBACK_HINT = (
     "o banco é de uma versão mais nova do motor: volte para ela ou, com o motor parado, "
     "restaure a cópia de antes da atualização com qa backup restore --before-update"
@@ -192,28 +197,34 @@ class Engine:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.shared_db = settings.database_url is not None
+        """Banco central (PostgreSQL): várias instâncias do motor ao mesmo tempo (ADR-0034)."""
+        self.worker_id = f"{instance_name()}/{uuid.uuid4().hex[:12]}"
+        """Este processo do motor, para os trabalhos de fundo que ele assume."""
         self.instance: InstanceLock | None = None
-        if settings.mode == "server":
-            # SQLite: um motor por pasta de dados (no Cloud Run, no máximo uma instância).
+        self.update_copy: Path | None = None
+        if settings.mode == "server" and not self.shared_db:
+            # SQLite: um motor por pasta de dados.
             self.instance = InstanceLock(settings.data_dir)
             if not self.instance.acquire():
                 raise RuntimeError(
-                    "outro motor já usa esta pasta de dados; no Cloud Run, use "
-                    "--max-instances=1 enquanto o banco for SQLite (ADR-0033)"
+                    "outro motor já usa esta pasta de dados; com SQLite só um motor por "
+                    "pasta (no Google Cloud, use o Cloud SQL: QA_DATABASE_URL, ADR-0034)"
                 )
-        db = settings.data_dir / "qa.sqlite3"
-        # Versão nova que vai migrar o banco: copia antes (para poder voltar de versão).
-        # Versão mais velha que o banco: DatabaseNewerError, sem mexer em nada.
         try:
-            self.update_copy = prepare_database(db, __version__, datetime.now(tz=UTC))
+            if not self.shared_db:
+                # Versão nova que vai migrar o banco: copia antes (para poder voltar).
+                # Versão mais velha que o banco: DatabaseNewerError, sem mexer em nada.
+                db = settings.data_dir / DB_FILE
+                self.update_copy = prepare_database(db, __version__, datetime.now(tz=UTC))
+            self.repo = open_repository(settings)
         except DatabaseNewerError:
-            log.error(ROLLBACK_HINT)
+            log.error(CLOUD_ROLLBACK_HINT if self.shared_db else ROLLBACK_HINT)
             if self.instance is not None:
                 self.instance.release()
             raise
         if self.update_copy is not None:
             log.info("banco copiado antes da atualização: %s", self.update_copy.name)
-        self.repo = SqliteRepository(db)
         self.repo.record_program_version(__version__, iso(datetime.now(tz=UTC)))
         self.queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis")
         self.corrections = ThreadPoolExecutor(max_workers=1, thread_name_prefix="corrections")
@@ -233,17 +244,23 @@ class Engine:
         )
         self.box_locks: BoxLocks | None = None
         if opens_folders(settings):
-            # Web app: a trava fica na pasta compartilhada de relatórios (vista por todas as
-            # instâncias do motor) ou, sem ela, na pasta de dados deste servidor. Cada caixa
-            # guarda o nome de quem a abriu (ADR-0032).
-            shared = (
-                FolderBoxLocks(settings.reports_dir / LOCKS_FOLDER, shared=True)
-                if settings.reports_dir is not None
-                else None
-            )
+            # Web app: com banco central, a trava fica nele e vale para todas as instâncias
+            # (ADR-0034). Com SQLite, na pasta compartilhada de relatórios ou, sem ela, na
+            # pasta de dados deste servidor. Cada caixa guarda quem a abriu (ADR-0032).
+            local: BoxLockStore
+            shared: BoxLockStore | None
+            if self.shared_db:
+                local = shared = SqlBoxLocks(self.repo)
+            else:
+                local = FolderBoxLocks(settings.data_dir / LOCKS_FOLDER, shared=False)
+                shared = (
+                    FolderBoxLocks(settings.reports_dir / LOCKS_FOLDER, shared=True)
+                    if settings.reports_dir is not None
+                    else None
+                )
             self.box_locks = BoxLocks(
                 shared,
-                FolderBoxLocks(settings.data_dir / LOCKS_FOLDER, shared=False),
+                local,
                 self.repo,
                 machine=instance_name(),
                 reviewer=DEFAULT_REVIEWER,
@@ -254,8 +271,9 @@ class Engine:
         """O programa está fechando (trabalhos de fundo param sem registrar erro)."""
         self._stop = threading.Event()
         self._maintenance: threading.Thread | None = None
-        # Cópia diária do banco só no uso de verdade; a demonstração apaga tudo em 24 h.
-        self.backups = settings.mode == "server"
+        # Cópia diária do banco só no uso de verdade com SQLite; a demonstração apaga tudo
+        # em 24 h e o Cloud SQL tem backup automático e recuperação até o minuto (PITR).
+        self.backups = settings.mode == "server" and not self.shared_db
         identity = (instance_name(), "servidor")
         self.backup_folder = (
             backup_folder(settings.backup_dir, *identity) if settings.backup_dir else None
@@ -267,16 +285,20 @@ class Engine:
         self._last_heartbeat: datetime | None = None
 
     def start_maintenance(self) -> None:
-        """A cada minuto: renova as travas das caixas e faz a cópia diária do banco.
+        """Manutenção a cada minuto, numa thread.
 
-        A primeira rodada é já: retoma as travas de antes e copia o banco se a última
-        cópia tiver mais de um dia.
+        Sinal de vida dos trabalhos de fundo, retomada dos órfãos, renovação das travas
+        das caixas e cópia diária do banco. A primeira rodada é já: retoma análises
+        interrompidas, as travas de antes e copia o banco se a última cópia tiver mais de
+        um dia.
         """
-        if (self.box_locks is None and not self.backups) or self._maintenance is not None:
+        if self._maintenance is not None:
             return
 
         def loop() -> None:
             while True:
+                self.heartbeat_jobs()
+                self.recover_jobs()
                 self.renew_box_locks()
                 self.backup_if_due()
                 self.announce_machine()
@@ -287,16 +309,78 @@ class Engine:
         self._maintenance.start()
 
     def stop_maintenance(self) -> None:
-        """Para a manutenção e copia o banco ao fechar.
+        """Para a manutenção, solta os trabalhos de fundo e copia o banco ao fechar.
 
-        As travas ficam: sem renovação, viram abandonadas em dez minutos.
+        Análises que não terminaram ficam sem dono, para outra instância (ou a próxima
+        abertura) retomar já. As travas das caixas ficam: sem renovação, viram
+        abandonadas em dez minutos.
         """
         self._stop.set()
         if self._maintenance is not None:
             self._maintenance.join(timeout=5)
             self._maintenance = None
+        try:
+            self.repo.release_leases(self.worker_id)
+        except Exception:
+            log.warning("não foi possível soltar os trabalhos de fundo ao parar")
         if self.backups:
             self.run_backup("ao fechar")
+
+    def heartbeat_jobs(self) -> None:
+        """Sinal de vida dos lotes e operações em lote que este processo está cuidando."""
+        try:
+            self.repo.heartbeat(self.worker_id, iso(self.now()))
+        except Exception as exc:
+            if not self.closing:
+                log.exception("falha ao renovar o sinal de vida dos trabalhos de fundo")
+                self.record_error(exc, "engine", "sinal de vida", None, "warning")
+
+    def recover_jobs(self) -> list[str]:
+        """Retoma análises órfãs e encerra operações em lote interrompidas.
+
+        Órfão é o trabalho sem sinal de vida há mais de :data:`ORPHAN_AFTER` (a instância
+        que cuidava dele parou, caiu ou foi trocada numa implantação). A análise recomeça
+        do zero, com as decisões já tomadas preservadas pela passada final; a operação em
+        lote vira ``failed`` e o que ela já decidiu pode ser desfeito como sempre.
+
+        Returns:
+            Os lotes retomados por este processo.
+        """
+        now = self.now()
+        cutoff = iso(now - ORPHAN_AFTER)
+        resumed: list[str] = []
+        try:
+            for operation_id in self.repo.fail_orphan_operations(
+                cutoff, iso(now), INTERRUPTED_OPERATION
+            ):
+                log.warning("operação em lote %s interrompida", operation_id)
+            for batch_id in self.repo.orphan_batches(cutoff):
+                if not self.repo.claim_batch(batch_id, self.worker_id, iso(now), cutoff):
+                    continue  # outra instância chegou antes
+                row = self.repo.get_batch(batch_id)
+                if row is None:
+                    continue
+                try:
+                    profile = self.batch_profile(batch_id, row.profile_id)
+                except HTTPException:
+                    self.repo.fail(batch_id, f"perfil {row.profile_id!r} não existe mais")
+                    continue
+                log.info("retomando a análise do lote %s", batch_id)
+                self.queue.submit(
+                    self.analyze,
+                    batch_id,
+                    row.root,
+                    profile,
+                    row.name,
+                    self.repo.batch_station(batch_id),
+                    row.source == "local",
+                )
+                resumed.append(batch_id)
+        except Exception as exc:
+            if not self.closing:
+                log.exception("falha ao retomar trabalhos de fundo")
+                self.record_error(exc, "engine", "retomada de trabalhos", None, "warning")
+        return resumed
 
     def machine_info(self) -> dict[str, Any]:
         """Esta máquina para a Gestão: nome, versão do programa e última abertura."""
@@ -963,6 +1047,11 @@ class Engine:
             self.release_box_locks(batch_id)
 
 
+ORPHAN_AFTER = timedelta(minutes=3)
+"""Trabalho de fundo sem sinal de vida por mais que isso é retomado por outra instância."""
+INTERRUPTED_OPERATION = (
+    "interrompida: o motor parou no meio; o que já foi decidido fica e pode ser desfeito"
+)
 HEARTBEAT_EVERY = timedelta(hours=1)
 """A versão desta máquina é regravada na pasta compartilhada a cada hora."""
 CONFIG_SUMMARY = "configuracao.json"
@@ -989,14 +1078,15 @@ def safe_name(text: str) -> str:
 def instance_name(env: Mapping[str, str] | None = None) -> str:
     """Nome desta instância do motor, gravado nos relatórios, nas travas e na Gestão.
 
-    ``QA_INSTANCE_NAME``; no Cloud Run, o serviço e a revisão (``K_SERVICE``/``K_REVISION``);
-    senão, o nome da máquina.
+    ``QA_INSTANCE_NAME``; no Cloud Run, o nome do serviço (``K_SERVICE``), o mesmo em
+    todas as instâncias e revisões (a trava por caixa e a Gestão contam o serviço como um
+    lugar só); senão, o nome da máquina.
     """
     env = os.environ if env is None else env
     if env.get("QA_INSTANCE_NAME"):
         return env["QA_INSTANCE_NAME"]
-    if env.get("K_REVISION"):
-        return env["K_REVISION"]
+    if env.get("K_SERVICE"):
+        return env["K_SERVICE"]
     return platform.node() or "servidor"
 
 
@@ -1213,6 +1303,19 @@ def create_app(
             "admin": settings.admin_token_hash is not None,
         }
 
+    @app.get("/ready")
+    def ready() -> JSONResponse:
+        """Prontidão: o banco responde (sonda de inicialização do Cloud Run)."""
+        body: dict[str, Any] = {"status": "ok", "database": engine.repo.dialect}
+        try:
+            engine.repo.ping()
+        except Exception:
+            log.exception("banco indisponível na sonda de prontidão")
+            body["status"] = "unavailable"
+            return JSONResponse(body, status_code=503)
+        validate(body, "ready.schema.json")
+        return JSONResponse(body)
+
     # Lotes -----------------------------------------------------------------
 
     @app.get("/batches")
@@ -1287,7 +1390,16 @@ def create_app(
         station_id: str | None = None,
     ) -> dict[str, Any]:
         require_models()
-        engine.repo.create_batch(batch_id, batch_name, profile.id, root, iso(engine.now()), source)
+        engine.repo.create_batch(
+            batch_id,
+            batch_name,
+            profile.id,
+            root,
+            iso(engine.now()),
+            source,
+            station_id=station_id,
+            worker=engine.worker_id,
+        )
         engine.queue.submit(
             engine.analyze, batch_id, root, profile, batch_name, station_id, source == "local"
         )
@@ -1520,6 +1632,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        engine.repo.lease_operation(operation["id"], engine.worker_id, iso(engine.now()))
         engine.corrections.submit(engine.run_bulk, batch_id, operation["id"])
         return operation
 

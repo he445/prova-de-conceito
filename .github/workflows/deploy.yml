@@ -1,0 +1,107 @@
+# Entrega contínua no Google Cloud (ADR-0035). Chamado pela CI depois de tudo verde
+# num push na main, ou à mão (Actions > Implantar > Run workflow).
+#
+# Sem chave de conta de serviço: o job troca o token OIDC do GitHub por uma credencial
+# curta (Workload Identity Federation), aceita só deste repositório e da main.
+#
+# Variáveis do repositório (saem de "terraform output github_variables"):
+#   GCP_PROJECT_ID, GCP_REGION, GCP_SERVICE, GCP_IMAGE_REPOSITORY, GCP_WIF_PROVIDER,
+#   GCP_DEPLOY_SA, GCP_SQL_INSTANCE
+# Opcional: GCP_PUBLIC=false quando o serviço só abre pelo balanceador com IAP.
+name: Implantar
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: implantar-producao
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Cloud Run (produção)
+    runs-on: ubuntu-24.04
+    environment:
+      name: producao
+      url: ${{ steps.publicar.outputs.url }}
+    env:
+      IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}:${{ github.sha }}
+      REGION: ${{ vars.GCP_REGION }}
+      SERVICE: ${{ vars.GCP_SERVICE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configuração presente
+        run: |
+          for v in GCP_PROJECT_ID GCP_REGION GCP_SERVICE GCP_IMAGE_REPOSITORY GCP_WIF_PROVIDER GCP_DEPLOY_SA GCP_SQL_INSTANCE; do
+            [ -n "${!v}" ] || { echo "falta a variável $v (veja docs/guias/google-cloud.md)"; exit 1; }
+          done
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          GCP_SERVICE: ${{ vars.GCP_SERVICE }}
+          GCP_IMAGE_REPOSITORY: ${{ vars.GCP_IMAGE_REPOSITORY }}
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+          GCP_SQL_INSTANCE: ${{ vars.GCP_SQL_INSTANCE }}
+
+      - name: Entrar no Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Montar e publicar a imagem
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build -f deploy/Dockerfile \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Backup do Cloud SQL antes da implantação
+        run: |
+          gcloud sql backups create --instance "${{ vars.GCP_SQL_INSTANCE }}" \
+            --description "antes da implantação ${GITHUB_SHA::12}"
+
+      - name: Revisão nova sem tráfego
+        # A sonda de inicialização (/ready) só deixa a revisão pronta depois de conectar
+        # ao Cloud SQL e aplicar as migrações.
+        run: |
+          gcloud run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" \
+            --no-traffic --tag candidata --quiet
+
+      - name: Conferir a revisão nova
+        if: vars.GCP_PUBLIC != 'false'
+        run: |
+          url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format json \
+            | jq -r '.status.traffic[] | select(.tag == "candidata") | .url')
+          for path in /health /ready; do
+            for i in $(seq 1 10); do curl -fsS "$url$path" && break; sleep 6; done
+            curl -fsS "$url$path" > /dev/null
+          done
+          curl -fsS "$url/" | grep -q '<div id="root">'
+
+      - name: Passar o tráfego para a revisão nova
+        id: publicar
+        run: |
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --to-latest --quiet
+          echo "url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')" >> "$GITHUB_OUTPUT"
+
+      - name: Resumo
+        run: |
+          {
+            echo "### Implantado"
+            echo "- Imagem: \`$IMAGE\`"
+            echo "- Endereço: ${{ steps.publicar.outputs.url }}"
+            echo "- Voltar: \`gcloud run services update-traffic $SERVICE --region $REGION --to-revisions REVISÃO_ANTERIOR=100\`"
+          } >> "$GITHUB_STEP_SUMMARY"

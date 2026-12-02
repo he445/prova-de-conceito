@@ -36,3 +36,12 @@ demo/
 
 # Modelos: baixados no build (tools/models/fetch.py), nunca versionados
 /models/
+
+# Terraform: estado local, cache e variáveis com dados do projeto
+deploy/gcp/terraform/.terraform/
+deploy/gcp/terraform/*.tfstate*
+deploy/gcp/terraform/terraform.tfvars
+deploy/gcp/terraform/.terraform.tfstate.lock.info
+
+# Lotes locais do docker compose (deploy/compose.yaml)
+deploy/lotes/

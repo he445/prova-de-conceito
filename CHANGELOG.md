@@ -15,6 +15,29 @@ Windows ou do pacote `QA.exe` não existe aqui.
 
 ### Adicionado
 
+- **Pronto para produção no Google Cloud** ([ADR-0034](docs/adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md),
+  [ADR-0035](docs/adr/0035-terraform-e-entrega-continua.md)):
+  - **Cloud SQL para PostgreSQL** como segundo adaptador do repositório
+    (`QA_DATABASE_URL`, `QA_DATABASE_PASSWORD`), com o mesmo SQL do SQLite, driver pg8000,
+    conexão nativa do Cloud Run, reconexão automática e migrações uma instância por vez;
+    SQLite continua para desenvolvimento e servidor único.
+  - **Várias instâncias:** lotes e operações em lote com dono e sinal de vida no banco;
+    análise de uma instância que parou é retomada por outra, e operação interrompida
+    vira falha que se desfaz em lote (migração `0017`). Trava por caixa no banco central
+    (migração `0016`).
+  - **`GET /ready`**: prontidão com o banco (sonda de inicialização); `/health` continua
+    a sonda de vida. Contrato 0.21.0.
+  - **Terraform** (`deploy/gcp/terraform`): Cloud Run, Cloud SQL, Cloud Storage, Secret
+    Manager, Artifact Registry, contas de serviço com o mínimo de permissão, Workload
+    Identity Federation do GitHub, alertas e orçamento.
+  - **Entrega contínua** (`.github/workflows/deploy.yml`): depois de toda a CI verde na
+    `main`, imagem nova, backup do Cloud SQL, revisão sem tráfego conferida e tráfego
+    para ela, sem chave de conta de serviço.
+  - CI com a suíte inteira contra PostgreSQL (`engine-postgres`) e `terraform validate`.
+  - `deploy/compose.yaml`: ambiente local igual ao da nuvem (motor + PostgreSQL).
+  - [Publicar no Google Cloud](docs/guias/google-cloud.md) refeito e
+    [Operação no Google Cloud](docs/operacao/google-cloud.md) (implantar, voltar,
+    restaurar o banco, alertas, segredos, escala).
 - **Funções do programa 1.3.0 no web app:** numeração lida da imagem, orientação por
   classificador, relatório por caixa (JSON e PDF), Gestão, Diagnóstico com token de
   administrador, liberação por processo, metadados do Decreto no lote corrigido, ajustes
@@ -44,7 +67,8 @@ Windows ou do pacote `QA.exe` não existe aqui.
   valor; os ajustes das digitalizadoras continuam editáveis com o token de administrador.
 - `qa admin token` sem `QA_CONFIG_FILE` mostra o token e o hash, para publicar no Secret
   Manager; `qa backup` usa a pasta de dados do motor.
-- Contrato 0.20.0.
+- Contrato 0.20.0 e, depois, 0.21.0 (`/ready`).
+- Nome da instância no Cloud Run: o serviço (`K_SERVICE`), o mesmo em todas as revisões.
 
 ### Removido
 

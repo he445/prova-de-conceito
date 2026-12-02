@@ -224,15 +224,17 @@ def test_instance_name_follows_cloud_run() -> None:
     from qa_engine.entrypoints.http.app import instance_name
 
     assert instance_name({"QA_INSTANCE_NAME": "qa-sp"}) == "qa-sp"
-    assert instance_name({"K_SERVICE": "qa", "K_REVISION": "qa-00007-abc"}) == "qa-00007-abc"
+    # Todas as instâncias e revisões do serviço contam como um lugar só.
+    assert instance_name({"K_SERVICE": "qa", "K_REVISION": "qa-00007-abc"}) == "qa"
     assert instance_name({})
 
 
+@pytest.mark.sqlite_only
 def test_second_engine_on_the_same_data_dir_is_refused(
     tmp_path: Path, full_profile_path: Path
 ) -> None:
     with (
         make_client(tmp_path, full_profile_path, mode="server"),
-        pytest.raises(RuntimeError, match="max-instances=1"),
+        pytest.raises(RuntimeError, match="outro motor"),
     ):
         make_client(tmp_path, full_profile_path, mode="server")

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from conftest import page_150, save
 from qa_engine.adapters.box_locks import FolderBoxLocks, lock_file_name
-from qa_engine.adapters.sqlite import SqliteRepository
+from qa_engine.adapters.repository import SqliteRepository
 from qa_engine.application.box_lock import (
     BoxLockedError,
     BoxLocks,
@@ -245,6 +245,7 @@ def two_machines(
         yield first, second, clock, reports
 
 
+@pytest.mark.sqlite_only
 def test_second_machine_gets_the_warning_and_takes_over_an_abandoned_box(
     two_machines: tuple[TestClient, TestClient, Clock, Path], box_folder: Path
 ) -> None:
@@ -300,6 +301,7 @@ def test_second_machine_gets_the_warning_and_takes_over_an_abandoned_box(
     assert released["state"] == "released"
 
 
+@pytest.mark.sqlite_only
 def test_without_reports_dir_the_screen_knows_the_lock_is_local(
     tmp_path: Path, repo: Path, box_folder: Path
 ) -> None:

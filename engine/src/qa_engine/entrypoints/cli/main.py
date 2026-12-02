@@ -117,16 +117,22 @@ def _data_dir(args: argparse.Namespace) -> Path:
 
 
 def _open_store(args: argparse.Namespace) -> tuple[Any, Any, Path] | None:
+    """Banco do motor: o Cloud SQL de ``QA_DATABASE_URL`` ou o SQLite da pasta de dados."""
     from qa_engine.adapters.feedback import SqliteFeedbackStore
-    from qa_engine.adapters.sqlite import SqliteRepository
+    from qa_engine.adapters.repository import DB_FILE, SqliteRepository, open_repository
+    from qa_engine.adapters.settings import LayeredSettings
 
     data_dir = _data_dir(args)
-    db = data_dir / "qa.sqlite3"
+    settings = LayeredSettings.for_server().load().settings
+    if settings.database_url and not args.data_dir:
+        repo = open_repository(settings)
+        return repo, SqliteFeedbackStore(repo, data_dir), data_dir
+    db = data_dir / DB_FILE
     if not db.is_file():
         print(f"banco não encontrado em {db}: nenhum lote foi aberto neste motor", file=sys.stderr)
         return None
-    repo = SqliteRepository(db)
-    return repo, SqliteFeedbackStore(repo, data_dir), data_dir
+    sqlite = SqliteRepository(db)
+    return sqlite, SqliteFeedbackStore(sqlite, data_dir), data_dir
 
 
 def _feedback_export(args: argparse.Namespace) -> int:
@@ -263,7 +269,7 @@ def _backup_restore(args: argparse.Namespace) -> int:
 
     from qa_engine.adapters.database_backup import BackupError, list_backups, restore_backup
     from qa_engine.adapters.instance import InstanceLock
-    from qa_engine.adapters.sqlite import SqliteRepository
+    from qa_engine.adapters.repository import SqliteRepository
 
     db, _, mine = _backup_places(args)
     if args.before_update:

@@ -2,7 +2,7 @@
 
 Status: aceito · Data: 2026-11-12 · Decisores: Everton Ferreira
 
-> **Neste repositório:** No web app, a trava guarda o nome de quem abriu o lote, e não o usuário do sistema ([ADR-0032](0032-web-app-com-as-funcoes-do-programa.md)).
+> **Neste repositório:** No web app, a trava guarda o nome de quem abriu o lote, e não o usuário do sistema ([ADR-0032](0032-web-app-com-as-funcoes-do-programa.md)); com Cloud SQL, a trava fica no banco central, e não na pasta ([ADR-0034](0034-cloud-sql-cloud-storage-e-varias-instancias.md)).
 
 ## Contexto
 
