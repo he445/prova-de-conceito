@@ -14,8 +14,8 @@ resource "google_service_account" "deploy" {
 
 resource "google_project_iam_member" "run" {
   for_each = toset([
-    "roles/cloudsql.client",       # conexão nativa do Cloud Run com o Cloud SQL
-    "roles/logging.logWriter",     # log em JSON
+    "roles/cloudsql.client",   # conexão nativa do Cloud Run com o Cloud SQL
+    "roles/logging.logWriter", # log em JSON
     "roles/monitoring.metricWriter",
     "roles/cloudtrace.agent",
   ])

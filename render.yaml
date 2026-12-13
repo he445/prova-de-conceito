@@ -1,0 +1,22 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec): o motor e a interface na
+# mesma origem, no modo de demonstração. Vale para serviço criado como Blueprint; num
+# serviço criado à mão, os mesmos valores ficam no painel (docs/guias/publicar-demonstracao.md).
+services:
+  - type: web
+    name: qa-motor
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: QA_MODE
+        value: cloud
+      - key: QA_WORKERS
+        value: "1"
+      - key: QA_RETENTION_HOURS
+        value: "24"
+      # Interface publicada na Vercel: o endereço dela (sem barra no fim).
+      - key: QA_CORS_ORIGINS
+        sync: false

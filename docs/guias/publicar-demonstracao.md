@@ -17,6 +17,9 @@ docker run -p 8000:8000 -v qa-data:/data qa-digitalizacao
 
 ## Render (um serviço só)
 
+A configuração está em `render.yaml` (Blueprint: **New → Blueprint** cria o serviço com
+ela). Criado à mão, os mesmos valores:
+
 1. **New → Web Service**, repositório deste projeto, runtime **Docker**.
 2. **Dockerfile Path:** `./deploy/Dockerfile` · **Docker Build Context:** `.` (a raiz).
 3. **Health Check Path:** `/health`.
@@ -29,6 +32,29 @@ docker run -p 8000:8000 -v qa-data:/data qa-digitalizacao
 Para exigir token (app definitivo ou piloto), defina `QA_API_TOKEN`: a interface passa a
 pedir o token além do nome.
 
+A imagem leva os modelos (orientação e leitura da numeração). Analisando o lote de
+demonstração com `QA_WORKERS=1`, o motor fica em cerca de 190 MB no pico (123 MB sem
+modelos): cabe no plano gratuito.
+
+### Site pronto ao abrir (sem esperar o motor acordar)
+
+O plano gratuito dorme depois de 15 minutos sem pedido. O workflow
+`.github/workflows/manter-acordado.yml` chama `/health` a cada 10 minutos para ele não
+dormir. Para ligar, crie a variável do repositório **`RENDER_URL`** (Settings > Secrets
+and variables > Actions > Variables) com o endereço do serviço, por exemplo
+`https://qa-motor.onrender.com`. Observações:
+
+- o GitHub roda agendamentos só no branch padrão e pode atrasar alguns minutos;
+- ligado o tempo todo, o serviço usa cerca de 744 das 750 horas gratuitas do mês do
+  Render: outro serviço gratuito na mesma conta faz faltar horas;
+- sem atividade no repositório por 60 dias, o GitHub pausa o agendamento.
+
+### Qual branch é publicado
+
+O Render e a Vercel publicam o branch que foi escolhido em cada painel (no Render,
+**Settings → Build & Deploy → Branch**; na Vercel, **Settings → Git → Production
+Branch**). Os dois devem apontar para o branch principal do repositório.
+
 ### Erros comuns que davam "Failed to fetch"
 
 | Sintoma | Causa | Como fica agora |
@@ -39,9 +65,11 @@ pedir o token além do nome.
 | Motor cai no meio da análise | Um processo por núcleo da máquina estoura 512 MB | `QA_WORKERS=1` na imagem |
 | Um celular específico não conecta | Endereço antigo gravado no aparelho | Endereço da publicação sempre vale; botão "Usar o endereço padrão" |
 
-## Interface e motor separados (opcional)
+## Interface na Vercel e motor no Render
 
-Para publicar a interface noutro lugar (Vercel, Netlify, Render Static Site):
+Para publicar a interface noutro lugar (Vercel, Netlify, Render Static Site). Na Vercel:
+**Root Directory** `ui`, framework Vite, comando `npm run build`, saída `dist`, e a
+variável `VITE_API_URL` com o endereço do motor no Render. Em linha de comando:
 
 ```bash
 cd ui && VITE_API_URL=https://qa-motor.onrender.com npm run build   # publique ui/dist/

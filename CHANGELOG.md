@@ -15,6 +15,9 @@ Windows ou do pacote `QA.exe` não existe aqui.
 
 ### Adicionado
 
+- **Render e Vercel:** `render.yaml` (Blueprint do motor no modo de demonstração) e o
+  workflow `manter-acordado.yml`, que chama `/health` a cada 10 minutos para o plano
+  gratuito do Render não dormir (variável `RENDER_URL`); o site abre pronto.
 - **Pronto para produção no Google Cloud** ([ADR-0034](docs/adr/0034-cloud-sql-cloud-storage-e-varias-instancias.md),
   [ADR-0035](docs/adr/0035-terraform-e-entrega-continua.md)):
   - **Cloud SQL para PostgreSQL** como segundo adaptador do repositório

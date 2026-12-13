@@ -1,0 +1,32 @@
+# Mantém o motor do Render acordado: o plano gratuito dorme depois de 15 minutos sem
+# pedido, e a primeira abertura do site esperaria até 1 minuto. Chama /health a cada
+# 10 minutos. Precisa da variável do repositório RENDER_URL (o endereço do serviço no
+# Render, por exemplo https://qa-motor.onrender.com); sem ela, não faz nada.
+#
+# O GitHub roda agendamentos só no branch padrão e pode atrasar alguns minutos; sem
+# atividade no repositório por 60 dias, ele pausa o agendamento.
+name: Manter o motor acordado
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.RENDER_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Chamar /health (espera o motor acordar, até 3 minutos)
+        env:
+          URL: ${{ vars.RENDER_URL }}
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS -m 20 "${URL%/}/health"; then echo; exit 0; fi
+            sleep 10
+          done
+          echo "o motor não respondeu em ${URL%/}/health"
+          exit 1
