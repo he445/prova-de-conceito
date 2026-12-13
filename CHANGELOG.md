@@ -15,6 +15,9 @@ Windows ou do pacote `QA.exe` não existe aqui.
 
 ### Adicionado
 
+- **Motor no Google Cloud com a interface na Vercel:** `cors_origins` no Terraform
+  (`QA_CORS_ORIGINS` no Cloud Run) e o cabeçalho `Content-Disposition` exposto no CORS,
+  para o nome do arquivo baixado valer entre domínios; passo a passo no guia.
 - **Render e Vercel:** `render.yaml` (Blueprint do motor no modo de demonstração) e o
   workflow `manter-acordado.yml`, que chama `/health` a cada 10 minutos para o plano
   gratuito do Render não dormir (variável `RENDER_URL`); o site abre pronto.

@@ -88,7 +88,8 @@ cd deploy/gcp/terraform
 cp terraform.tfvars.example terraform.tfvars   # fica fora do git
 ```
 
-Preencha `project_id`, `github_repository`, `alert_email` e `admin_token_hash`. Todas as
+Preencha `project_id`, `github_repository`, `alert_email`, `admin_token_hash` e, com a
+interface na Vercel, `cors_origins` ([interface na Vercel](#interface-na-vercel)). Todas as
 variáveis, com padrão e descrição, estão em `variables.tf`. As que mais pesam:
 
 | Variável | Padrão | Quando mudar |
@@ -178,6 +179,33 @@ Caixa de treino do [manual do conferente](../operacao/manual-do-conferente.md):
 uv run --project engine python tools/synth/synth.py selftest --out lote-exemplo
 gcloud storage cp -r lote-exemplo gs://PROJETO-qa-producao-lotes/
 ```
+
+## Interface na Vercel
+
+O padrão é a interface servida pelo próprio motor, na mesma origem. Para manter a
+interface na Vercel e só o motor no Google Cloud:
+
+1. No `terraform.tfvars`, as origens da Vercel (o domínio de produção e, se houver, o
+   domínio próprio), sem barra no fim, e o serviço público:
+
+   ```hcl
+   cors_origins  = ["https://prova-de-conceito-he445s-projects.vercel.app"]
+   public_access = true
+   ```
+
+   `terraform apply`. O motor passa a aceitar pedidos só dessas origens.
+2. Na Vercel (Settings > Environment Variables), `VITE_API_URL` com o endereço do Cloud
+   Run (`terraform output service_url`), em Production, e uma nova publicação
+   (Deployments > Redeploy), porque a variável entra no build.
+3. Abra o site da Vercel: a tela de entrada pede o nome e o token de acesso
+   (`gcloud secrets versions access latest --secret=qa-producao-api-token`).
+
+Prévias da Vercel (um endereço por branch ou commit) não estão nas origens: o motor as
+recusa. Para testar uma prévia, acrescente o endereço dela em `cors_origins`.
+
+Com a interface noutro domínio, o navegador chama o Cloud Run direto: o serviço precisa
+ser público (`public_access = true`), e quem protege a API é o token de acesso. O IAP da
+próxima seção vale só com a interface servida pelo próprio motor.
 
 ## 9. Endurecer o acesso (recomendado para documentos reais)
 

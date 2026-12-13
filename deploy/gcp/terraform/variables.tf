@@ -75,8 +75,19 @@ variable "workers" {
   default     = "auto"
 }
 
+variable "cors_origins" {
+  description = "Origens da interface publicada noutro endereço (Vercel), sem barra no fim. Vazio = interface servida pelo próprio motor."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for o in var.cors_origins : can(regex("^https://[^/]+$", o))])
+    error_message = "Cada origem é https://domínio, sem caminho nem barra no fim."
+  }
+}
+
 variable "public_access" {
-  description = "Liberar o serviço para a internet (o token do motor continua valendo). Falso = só pelo balanceador com IAP ou pela rede interna."
+  description = "Liberar o serviço para a internet (o token do motor continua valendo). Obrigatório com a interface na Vercel. Falso = só pelo balanceador com IAP ou pela rede interna."
   type        = bool
   default     = true
 }

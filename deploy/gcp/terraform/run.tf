@@ -19,6 +19,7 @@ locals {
     QA_WORKERS              = var.workers
     QA_MAX_UPLOAD_MB        = "30" # o Cloud Run limita o corpo do pedido HTTP/1 a 32 MiB
     QA_LOG_FORMAT           = "json"
+    QA_CORS_ORIGINS         = join(",", var.cors_origins) # interface na Vercel
   }
   secret_env = merge(
     {

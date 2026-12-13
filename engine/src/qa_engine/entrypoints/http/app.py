@@ -1236,6 +1236,8 @@ def create_app(
             allow_origins=origins,
             allow_methods=["GET", "POST", "PUT", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "X-Admin-Token"],
+            # Interface noutro domínio (Vercel): o nome do arquivo baixado vem daqui.
+            expose_headers=["Content-Disposition"],
             max_age=600,
         )
 

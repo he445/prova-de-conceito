@@ -3,6 +3,9 @@ project_id        = "meu-projeto"
 github_repository = "he445/prova-de-conceito"
 alert_email       = "ti@empresa.com.br"
 
+# Interface na Vercel (o motor aceita pedidos só destas origens)
+cors_origins = ["https://prova-de-conceito-he445s-projects.vercel.app"]
+
 # Opcionais
 # region               = "southamerica-east1"
 # environment          = "producao"

@@ -238,3 +238,9 @@ def test_second_engine_on_the_same_data_dir_is_refused(
         pytest.raises(RuntimeError, match="outro motor"),
     ):
         make_client(tmp_path, full_profile_path, mode="server")
+
+
+def test_downloads_keep_their_file_name_across_origins(open_client: TestClient) -> None:
+    """Interface na Vercel: o navegador só lê o nome do arquivo se o motor expuser o cabeçalho."""
+    r = open_client.get("/health", headers={"Origin": UI_ORIGIN})
+    assert "content-disposition" in r.headers.get("access-control-expose-headers", "").lower()
